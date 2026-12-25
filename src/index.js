@@ -41,7 +41,7 @@ export {
   getPeakIndexes, hashLeaf, hashBranch, peakBagging, partialMountain,
   climbUpFromLeaf, mountainHeight,
   buildChunk, mergeState, decompose, pyramidFold,
-} from "./mmr.js";
+} from "mmr-js";
 
 export {
   parallelProof, stitchSiblings, verifyStitched, clampFineSplit,

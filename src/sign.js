@@ -8,7 +8,7 @@ import { VALIDITY_WINDOW_BLOCKS, MESSAGE_LANE_ROOT } from "./config.js";
 import { deriveScheduleAddressesFromMnemonic } from "./lanes.js";
 import { makeProvider } from "./helpers.js";
 import { leanLeafAddress, leanLeafDataAt, anchorArtifact } from "./artifact.js";
-import { partialMountain } from "./mmr.js";
+import { partialMountain } from "mmr-js";
 import { parallelProof } from "./fold-coordinator.js";
 
 // ============================================================================
