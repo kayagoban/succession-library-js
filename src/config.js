@@ -17,19 +17,13 @@ export const DEFAULT_CHUNK = 6;
 export const MESSAGE_LANE_ROOT = "m/44'/60'/23571113'/0/";
 
 // ---------------------------------------------------------------------------
-// RELEASE CONFIGURATION — sepolia-only (policy ruling, Dec 24 2026: the
-// plugin's audience is developers, who run their own sepolia nodes; the
-// release plugin is SEPOLIA-ONLY, full stop). The numbers a deployment
-// inscribes, declared as one config object, from which the named exports
-// below are derived. One object, one row, no chain parameter anywhere.
-// ---------------------------------------------------------------------------
-export const RELEASE_CONFIG = Object.freeze({
-  chain: "sepolia",             // the one chain this plugin releases for
-  BLOCK_SECONDS: 12,
-  VALIDITY_WINDOW_BLOCKS: 4,
-  MAX_HEIGHT_AHEAD_BLOCKS: 50400,
-  STIPEND_WEI: 30000000000000000n, // 0.03 ETH
-});
+//  export const RELEASE_CONFIG = Object.freeze({
+//      chain: "sepolia",            
+//      BLOCK_SECONDS: 12,
+//      VALIDITY_WINDOW_BLOCKS: 4,
+//      MAX_HEIGHT_AHEAD_BLOCKS: 50400,
+//      STIPEND_WEI: 30000000000000000n, // 0.03 ETH
+//  });
 
 // The named exports every caller uses, byte-identical to their pre-freeze
 // values — now derived from the release configuration so the object above
