@@ -5,7 +5,7 @@
 
 import { ethers, HDNodeWallet } from "ethers";
 import { MESSAGE_LANE_ROOT } from "./config.js";
-import { numOfPeaks, peakBagging } from "mmr-js";
+import { numOfPeaks, peakBagging } from "./mmr.js";
 
 // ============================================================================
 // VII. THE LEAN ARTIFACT (Dec 22, project ruling): the schedule memory stores

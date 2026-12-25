@@ -21,7 +21,7 @@ import { HDNodeWallet } from "ethers";
 import {
   buildChunk, mergeState, getSize, peakBagging, decompose,
   heightAt, getChildren, getLeafIndex,
-} from "mmr-js";
+} from "./mmr.js";
 import { stitchSiblings } from "./fold-coordinator.js";
 
 // THE ADDRESS RECIPE (G1's law): leaf data = keccak256(abi.encode(address)).

@@ -18,7 +18,7 @@
 //
 // Returns { root, width, peaks } — the same triple buildScheduleArtifact's
 // oracle produces, proven equal by test/pyramid.test.js.
-import { decompose, mergeState, peakBagging, heightAt, getChildren, hashBranch, climbUpFromLeaf, getPeakIndexes, getLeafIndex, getSize } from "mmr-js";
+import { decompose, mergeState, peakBagging, heightAt, getChildren, hashBranch, climbUpFromLeaf, getPeakIndexes, getLeafIndex, getSize } from "./mmr.js";
 import { HDNodeWallet, keccak256, AbiCoder } from "ethers";
 
 /**
