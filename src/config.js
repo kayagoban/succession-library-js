@@ -29,11 +29,6 @@ export const RELEASE_CONFIG = Object.freeze({
   VALIDITY_WINDOW_BLOCKS: 4,
   MAX_HEIGHT_AHEAD_BLOCKS: 50400,
   STIPEND_WEI: 30000000000000000n, // 0.03 ETH
-  WEEK_BLOCKS: (7 * 86400) / 12,
-  // The LOCALNET schedule tree is the fixture the integration ceremony
-  // inscribes (test/fixtures/schedule-mock.json): 8 leaves, root
-  // 0x2237a291…, window 100, ceiling 1000.
-  LOCALNET_FIXTURE_COUNT: 8,
 });
 
 // The named exports every caller uses, byte-identical to their pre-freeze
@@ -43,8 +38,6 @@ export const SEPOLIA_BLOCK_SECONDS = RELEASE_CONFIG.BLOCK_SECONDS;
 export const VALIDITY_WINDOW_BLOCKS = RELEASE_CONFIG.VALIDITY_WINDOW_BLOCKS;
 export const MAX_HEIGHT_AHEAD_BLOCKS = RELEASE_CONFIG.MAX_HEIGHT_AHEAD_BLOCKS;
 export const STIPEND_WEI = RELEASE_CONFIG.STIPEND_WEI;
-export const WEEK_BLOCKS = RELEASE_CONFIG.WEEK_BLOCKS;
-export const LOCALNET_FIXTURE_COUNT = RELEASE_CONFIG.LOCALNET_FIXTURE_COUNT;
 
 // The courier: the wallet's ORDINARY Ethereum account (project ruling,
 // Dec 19: "the ethereum standard HDPath is paying for this transaction").

@@ -35,7 +35,7 @@ export async function mineSchedule(
   // 54,750). A silent default here is how the CPU died on Dec 19: the
   // genesis screen passed no count and got a year's worth on a popup
   // thread. Refuse to guess.
-  if (count === undefined) throw new Error("mineSchedule: count required (LOCALNET_FIXTURE_COUNT or deriveCountForSepolia())");
+  if (count === undefined) throw new Error("mineSchedule: count required (the number of leaves to mine)");
   if (!Number.isFinite(count) || count <= 0) throw new Error("mineSchedule: positive count required");
   const t0 = Date.now();
   onProgress?.({ phase: "derive", done: 0, total: count, ms: 0 });

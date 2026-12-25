@@ -90,17 +90,28 @@ each heading is the source file the entry lives in.
 #### `RELEASE_CONFIG`
 The deployment's parameters, frozen in one object: `chain` (`sepolia`),
 `BLOCK_SECONDS` (12), `VALIDITY_WINDOW_BLOCKS` (4), `MAX_HEIGHT_AHEAD_BLOCKS`
-(50400), `STIPEND_WEI` (0.03 ETH), `WEEK_BLOCKS` (50400) and the localnet
-fixture width.
+(50400) and `STIPEND_WEI` (0.03 ETH).
 
 #### `MESSAGE_LANE_ROOT`
 `"m/44'/60'/23571113'/0/"` — the derivation path prefix of the message keys,
 and the root of every leaf in the schedule.
 
-#### `VALIDITY_WINDOW_BLOCKS`, `SEPOLIA_BLOCK_SECONDS`, `MAX_HEIGHT_AHEAD_BLOCKS`, `STIPEND_WEI`, `WEEK_BLOCKS`, `LOCALNET_FIXTURE_COUNT`
-The individual values from `RELEASE_CONFIG`, under the names callers use: the
-window length in blocks, the block interval on Sepolia, the ceiling, the
-stipend, a week in blocks, and the width of the localnet test fixture (8).
+#### `VALIDITY_WINDOW_BLOCKS`, `SEPOLIA_BLOCK_SECONDS`, `MAX_HEIGHT_AHEAD_BLOCKS`, `STIPEND_WEI`
+The individual values from `RELEASE_CONFIG`, under the names callers use, and
+the values a Sepolia deployment inscribes:
+
+- `VALIDITY_WINDOW_BLOCKS` (4) — the length of one signature window in blocks.
+  It is the divisor in `window = (height − birthHeight) / validityWindow`, so
+  the sign functions take it as a required argument (`validityWindow`); the
+  deployed wallet is the authority (`SerialSigner.validityWindow`).
+- `SEPOLIA_BLOCK_SECONDS` (12) — the block interval, used only to convert a
+  wall-clock span into a leaf count in `deriveCountForSepolia`.
+- `MAX_HEIGHT_AHEAD_BLOCKS` (50400) — the ceiling the deployment starts with:
+  `isValidSerialSignature` rejects a height above `block.number +
+  maxHeightAhead`. Passed to `createWallet`; read from the wallet at verify
+  time.
+- `STIPEND_WEI` (0.03 ETH) — the amount paid to each successor when the crown
+  turns over. Passed to `createWallet` as `stipend`.
 
 #### `DEFAULT_CHUNK`
 `6` — the default `chunkSize` for the fold. One append costs about 3.4M gas
@@ -170,8 +181,7 @@ provenance check on the first three leaves), `onProgress`, `abortSignal`,
 
 #### `mineSchedule(provider, computeRootAddress, mnemonic, opts?)`
 The same fold, with the addresses derived from a mnemonic. `count` is
-required (`LOCALNET_FIXTURE_COUNT` or `deriveCountForSepolia()`); the options
-are the same as `mineFromXpub`.
+required; the options are the same as `mineFromXpub`.
 
 #### `buildScheduleArtifact(provider, computeRootAddress, derivedAddresses, opts?)`
 The fold on its own: takes addresses that have already been derived (an array
@@ -369,13 +379,13 @@ handles the chunking.
 
 ```js
 import { JsonRpcProvider } from "ethers";
-import { mineFromXpub, xpubForLane, MESSAGE_LANE_ROOT, LOCALNET_FIXTURE_COUNT } from "succession-library-js";
+import { mineFromXpub, xpubForLane, MESSAGE_LANE_ROOT } from "succession-library-js";
 
 const provider = new JsonRpcProvider("https://rpc.sepolia.org");
 const xpub = xpubForLane(mnemonic);                       // the xpub at the lane's stem
 
 const artifact = await mineFromXpub(provider, ORACLE_ADDRESS, xpub, {
-  count: LOCALNET_FIXTURE_COUNT,                          // you decide how many keys
+  count: 8,                                               // you decide how many keys
   onProgress: ({ phase, done, total }) => console.log(phase, done, total),
 });
 console.log(artifact.root, artifact.width, artifact.peaks);
@@ -522,13 +532,13 @@ import {
   deriveScheduleAddressesFromMnemonic, xpubForLane, MESSAGE_LANE_ROOT,
   makeLeanArtifact, leanLeafAddress, peakBagging,
   getPeakIndexes, hashLeaf, hashBranch, getSize, getLeafIndex, heightAt, getChildren,
-  serialDigestJS, windowOfJS, VALIDITY_WINDOW_BLOCKS, LOCALNET_FIXTURE_COUNT,
+  serialDigestJS, windowOfJS, VALIDITY_WINDOW_BLOCKS,
 } from "succession-library-js";
 
 const MNEMONIC = Mnemonic.fromEntropy("0x" + "11".repeat(16)).phrase;
 
 // 1. The leaves: the lane's addresses (the key list), data-hashed.
-const leaves = deriveScheduleAddressesFromMnemonic(MNEMONIC, LOCALNET_FIXTURE_COUNT, MESSAGE_LANE_ROOT);
+const leaves = deriveScheduleAddressesFromMnemonic(MNEMONIC, 8, MESSAGE_LANE_ROOT);
 const data = leaves.map((l) => ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(["address"], [l.address])));
 
 // 2. Fold them (the oracle does this on-chain; here it is local).

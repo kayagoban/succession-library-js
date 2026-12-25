@@ -256,3 +256,21 @@ test("S8: signature verifies — recover(digest) == the window's serialKey", asy
   assert.ok(blob.serialKey.toLowerCase() !== (await device.getAddress("44'/60'/235711'/0/5")).toLowerCase());
   assert.equal(blob.serialKey, (await device.getAddress(`${MESSAGE_LANE_ROOT}5`)));
 });
+
+test("validityWindow is required — a call without it is refused, not defaulted", async () => {
+  // The window divisor is the deployed wallet's value; the library no longer
+  // assumes Sepolia's 4. A call that omits it must fail loudly.
+  const now = BIRTH_HEIGHT + 20;
+  const device = makeMockDevice();
+  const cfg = { MNEMONIC: FIXTURE_MNEMONIC, WALLET: ethers.Wallet.createRandom().address,
+    provider: makeShimProvider({ blockNumber: now, maxAhead: 100 }) };
+  const messageHex = ethers.keccak256(ethers.toUtf8Bytes("no window")).slice(2);
+  let err = null;
+  try {
+    await serialSignPersonal({ messageHex, height: now }, cfg, () => {}, device,
+      artifact, BIRTH_HEIGHT);
+  } catch (e) { err = e; }
+  assert.ok(err, "serialSignPersonal without validityWindow must throw");
+  assert.match(String(err.message ?? err), /validityWindow required/);
+  assert.equal(device.consulted, 0, "a call missing the window must never reach the device");
+});
