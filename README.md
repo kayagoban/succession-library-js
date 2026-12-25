@@ -15,7 +15,7 @@ The library contains the derivation of the key list, the fold (sequentially,
 or spread over worker threads), the compact artifact that stores a schedule,
 and the signing pipeline that produces the blob a verifier checks.
 
-`npm test` runs 65 tests in 9 files: derivation, folding, the artifact format,
+`npm test` runs 66 tests in 9 files: derivation, folding, the artifact format,
 the signing pipeline, the parallel proof against the serial one, and the
 digest and window arithmetic against the contract's own values.
 
@@ -23,7 +23,7 @@ digest and window arithmetic against the contract's own values.
 
 ```bash
 npm install    # depends on ethers (^6) and mmr-js, the MMR implementation
-npm test       # 65 tests
+npm test       # 66 tests
 ```
 
 Install it directly from GitHub:
@@ -80,7 +80,7 @@ Licences: the code added here is in the public domain (CC0, `LICENSE`); the
 Two things must match the Solidity byte for byte: `serialDigest` (including
 the `"SerialSigner"` identifier) and `peakBagging`.
 
-## API (64 names)
+## API (62 names)
 
 Each entry gives the function's role and how it is used. The module name in
 each heading is the source file the entry lives in.
@@ -231,7 +231,7 @@ record without `stemXpub` is rejected by `parseArtifact`.
 
 ### The serial signature — `src/sign.js`
 
-#### `serialSignPersonal(pc, cfg, log, DEVICE, artifact, birthHeight, validityWindow?, buildProof?)`
+#### `serialSignPersonal(pc, cfg, log, DEVICE, artifact, birthHeight, validityWindow, buildProof?)`
 Signs a personal-sign message. `pc = { messageHex, height }`, where
 `messageHex` is the message bytes in hex without `0x`; it is hashed once with
 `keccak256`. The function runs the full sequence: anchor the artifact to the
@@ -243,7 +243,7 @@ compute the digest, sign. Returns `{blob, encoded}`.
 `DEVICE.signSerialDigest(path, digest)` returns the serialized signature;
 that is the one call the hardware or software signer has to implement.
 
-#### `serialSignTypedData(pc, cfg, log, DEVICE, artifact, birthHeight, validityWindow?, buildProof?)`
+#### `serialSignTypedData(pc, cfg, log, DEVICE, artifact, birthHeight, validityWindow, buildProof?)`
 The EIP-712 version. `pc = { typedData: {types, primaryType, domain,
 message}, height }`. The function computes `TypedDataEncoder.hash(...)` and
 passes the resulting bytes32 into the same pipeline. Everything after the
@@ -446,7 +446,7 @@ is called only if all of them pass. The EIP-712 version is the same call:
 ```js
 const { encoded } = await serialSignTypedData(
   { typedData: { types, primaryType, domain, message }, height },
-  cfg, console.log, DEVICE, lean, birthHeight);
+  cfg, console.log, DEVICE, lean, birthHeight, VALIDITY_WINDOW_BLOCKS);
 ```
 
 The last argument, `buildProof`, is where a different source of proofs can be
@@ -580,4 +580,5 @@ The code in this repository is released into the public domain under CC0 1.0
 (`LICENSE`). The `mmr-js` functions it re-exports remain under that project's
 MIT licence (`LICENSE-MMR` reproduces the MIT text that originated in
 [wanseob/solidity-mmr](https://github.com/wanseob/solidity-mmr)); see
-Credits above for the details.
+Credits above for the details. `package.json` declares the combination
+`(MIT OR CC0-1.0)`.
