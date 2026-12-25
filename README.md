@@ -96,7 +96,7 @@ The deployment's parameters, frozen in one object: `chain` (`sepolia`),
 `"m/44'/60'/23571113'/0/"` — the derivation path prefix of the message keys,
 and the root of every leaf in the schedule.
 
-#### `VALIDITY_WINDOW_BLOCKS`, `SEPOLIA_BLOCK_SECONDS`, `MAX_HEIGHT_AHEAD_BLOCKS`, `STIPEND_WEI`
+#### `VALIDITY_WINDOW_BLOCKS`, `MAX_HEIGHT_AHEAD_BLOCKS`, `STIPEND_WEI`
 The individual values from `RELEASE_CONFIG`, under the names callers use, and
 the values a Sepolia deployment inscribes:
 
@@ -104,8 +104,6 @@ the values a Sepolia deployment inscribes:
   It is the divisor in `window = (height − birthHeight) / validityWindow`, so
   the sign functions take it as a required argument (`validityWindow`); the
   deployed wallet is the authority (`SerialSigner.validityWindow`).
-- `SEPOLIA_BLOCK_SECONDS` (12) — the block interval (kept for callers converting
-  a wall-clock span into a leaf count).
 - `MAX_HEIGHT_AHEAD_BLOCKS` (50400) — the ceiling the deployment starts with:
   `isValidSerialSignature` rejects a height above `block.number +
   maxHeightAhead`. Passed to `createWallet`; read from the wallet at verify

@@ -34,7 +34,6 @@ export const RELEASE_CONFIG = Object.freeze({
 // The named exports every caller uses, byte-identical to their pre-freeze
 // values — now derived from the release configuration so the object above
 // is the single declaration and these are its faces.
-export const SEPOLIA_BLOCK_SECONDS = RELEASE_CONFIG.BLOCK_SECONDS;
 export const VALIDITY_WINDOW_BLOCKS = RELEASE_CONFIG.VALIDITY_WINDOW_BLOCKS;
 export const MAX_HEIGHT_AHEAD_BLOCKS = RELEASE_CONFIG.MAX_HEIGHT_AHEAD_BLOCKS;
 export const STIPEND_WEI = RELEASE_CONFIG.STIPEND_WEI;
