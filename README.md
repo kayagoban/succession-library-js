@@ -88,9 +88,10 @@ each heading is the source file the entry lives in.
 ### Configuration — `src/config.js`
 
 #### `RELEASE_CONFIG`
-The deployment's parameters, frozen in one object: `chain` (`sepolia`),
-`BLOCK_SECONDS` (12), `VALIDITY_WINDOW_BLOCKS` (4), `MAX_HEIGHT_AHEAD_BLOCKS`
-(50400) and `STIPEND_WEI` (0.03 ETH).
+The deployment's parameters, frozen in one object: `BLOCK_SECONDS` (12),
+`VALIDITY_WINDOW_BLOCKS` (4), `MAX_HEIGHT_AHEAD_BLOCKS` (50400) and
+`STIPEND_WEI` (0.03 ETH). The library names no chain — the caller brings the
+provider and the chain id.
 
 #### `MESSAGE_LANE_ROOT`
 `"m/44'/60'/23571113'/0/"` — the derivation path prefix of the message keys,
