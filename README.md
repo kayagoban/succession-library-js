@@ -1,39 +1,35 @@
 # succession-library-js
 
-The protocol core of the Succession wallet: a **schedule** of one-time
-message keys derived from one extended key, the fold that commits them to a
-single root, and the signature that proves a message was signed by the key
-that owns the current **window** — without the signer ever touching the
-schedule's private material.
+JavaScript implementation of the Succession message-signing protocol.
 
-A signer derives a long lane of addresses from a wallet's key
-(`m/44'/60'/23571113'/0/0…`), folds them into a Merkle Mountain Range and
-commits its root on-chain. Each address is used for exactly one window of
-blocks and then abandoned, so a leaked key is worth nothing after its window.
-To sign a message the wallet proves the current window's key is in the tree
-and signs a height-bound digest with it; a verifier checks the inclusion
-proof against the committed root and recovers the signer from the digest.
+A wallet derives a long list of one-time keys from a single extended key,
+folds their addresses into a Merkle Mountain Range and commits the root
+on-chain. Each address is used for one window of blocks and then retired, so
+a key that leaks is worthless once its window has passed. To sign a message
+the wallet proves that the current window's key is in the tree and signs a
+height-bound digest with it; a verifier checks the inclusion proof against the
+committed root and recovers the signer from the digest. The signer never
+handles the whole list of keys.
 
-The library is the JavaScript reference implementation of that protocol. It
-carries the lane derivation, the schedule fold (sequential and in parallel
-workers), the lean artifact that keeps the schedule as a ~1 KB record, and
-the signing pipeline that produces the blob a verifier checks.
+The library contains the derivation of the key list, the fold (sequentially,
+or spread over worker threads), the compact artifact that stores a schedule,
+and the signing pipeline that produces the blob a verifier checks.
 
-`npm test` runs 65 tests over 9 files (lane derivation, folding, the artifact
-shape, the sign pipeline, the parallel proof against the serial one, and the
-digest/window twins against the contract).
+`npm test` runs 65 tests in 9 files: derivation, folding, the artifact format,
+the signing pipeline, the parallel proof against the serial one, and the
+digest and window arithmetic against the contract's own values.
 
 ## Install and test
 
 ```bash
-npm install       # pulls ethers (^6) and mmr-js (the MMR dialect, from github)
-npm test          # 65 tests
+npm install    # depends on ethers (^6) and mmr-js, the MMR implementation
+npm test       # 65 tests
 ```
 
-Installed straight from github:
+Install it directly from GitHub:
 
 ```bash
-npm i github:kayagoban/succession-library-js
+npm install github:kayagoban/succession-library-js
 ```
 
 ```js
@@ -42,74 +38,73 @@ import { mineFromXpub, makeLeanArtifact, serialSignPersonal } from "succession-l
 
 ## Credits and provenance
 
-The Merkle Mountain Range construction the schedule folds into is
+The Merkle Mountain Range construction is
 [wanseob/solidity-mmr](https://github.com/wanseob/solidity-mmr) (MIT,
-© 2019 Wanseob Lim) as carried by its JavaScript port, `mmr-js`
-(https://github.com/kayagoban/mmr-js). This library depends on that package
-and re-exports its dialect; it does not copy it.
+© 2019 Wanseob Lim), in the JavaScript port published as
+[mmr-js](https://github.com/kayagoban/mmr-js). This library depends on that
+package and re-exports its functions; it does not copy them.
 
-The Succession protocol itself — the lane shape, the schedule fold, the
-lean artifact, the serial window-bound signature — is documented by the
-contracts it verifies against (SerialSigner.sol and the SerialRootBuilder
-oracle's `computeRoot`) and by the tests in `test/`.
+The Succession protocol itself — the key list, the schedule fold, the
+compact artifact, the height-bound signature — is specified by the contracts
+this library is verified against (SerialSigner.sol and the
+SerialRootBuilder's `computeRoot`), and by the tests in `test/`.
 
-Licences: the additions here are dedicated to the public domain (CC0,
-`LICENSE`), with the `mmr-js`-derived surface under the MIT of the port
+Licences: the code added here is in the public domain (CC0, `LICENSE`); the
+`mmr-js` functions it re-exports remain under that port's MIT licence
 (`LICENSE-MMR`). `package.json` declares `(MIT OR CC0-1.0)`.
 
-## The shape of the protocol
+## How the protocol works
 
-Read this first; the API below assumes it.
-
-1. **The lane.** Message keys live at `m/44'/60'/23571113'/0/<i>` — the
-   fully hardened stem ends at the account, and leaf *i* is a non-hardened
-   child (so an xpub at the stem derives every leaf without the secret).
-   `MESSAGE_LANE_ROOT` is that path.
-2. **The schedule.** Leaves 0…width-1 become one Merkle Mountain Range:
-   leaf *i*'s data is `keccak256(abi.encode(address_i))`, folded in the
-   `mmr-js` dialect, and the root is `peakBagging(width, peaks)`.
+1. **The key list.** Message keys are derived at `m/44'/60'/23571113'/0/<i>`.
+   The path is hardened up to the account, and leaf *i* is a non-hardened
+   child, so an xpub taken at the stem derives every leaf without the secret.
+   `MESSAGE_LANE_ROOT` is this path. The code calls this list of keys a
+   "lane".
+2. **The schedule.** Leaves 0…width-1 form one Merkle Mountain Range: leaf
+   *i*'s data is `keccak256(abi.encode(address_i))`, folded as `mmr-js`
+   folds it. The root is `peakBagging(width, peaks)`.
 3. **The window.** Block height *h* belongs to window
-   `(h − birthHeight) / validityWindow` — a 0-based index into the lane.
-   The key for the window is the leaf at that ordinal.
-4. **The serial signature.** The signer signs `serialDigest(height, message)`
-   — `keccak256(abi.encode("SerialSigner", uint64 height, bytes32 message))`
-   — with the window's key. The blob is
-   `(height, serialKey, signature, leafNode, width, siblings, peaks)`
-   ABI-encoded in that order; the leaf's inclusion proof ties `serialKey`
-   into the committed root, and `leafNode` is the 1-based leaf position.
-5. **Three gates on `height`.** A sign request is refused unless
-   `height ≥ birthHeight` (lower bound), `height ≤ block.number + maxHeightAhead`
-   (the ceiling policy), and the window the height names is the window now
-   open. The chain enforces the same three.
+   `(h − birthHeight) / validityWindow`, a zero-based index into the key list.
+   The key for that window is the leaf at that position.
+4. **The signature.** The signer signs `serialDigest(height, message)` —
+   `keccak256(abi.encode("SerialSigner", uint64 height, bytes32 message))` —
+   with the window's key. The result is a blob of
+   `(height, serialKey, signature, leafNode, width, siblings, peaks)`,
+   ABI-encoded in that order. The inclusion proof ties `serialKey` to the
+   committed root, and `leafNode` is the leaf's 1-based position.
+5. **The checks on `height`.** A signing request is refused unless
+   `height ≥ birthHeight`, unless `height ≤ block.number + maxHeightAhead`
+   (the ceiling policy), and unless the height falls in the window that is
+   open now. The contract enforces the same three checks.
 
-`serialDigest` (the identifier `"SerialSigner"`) and `peakBagging` are the
-two places the JavaScript must agree with the Solidity, byte for byte.
+Two things must match the Solidity byte for byte: `serialDigest` (including
+the `"SerialSigner"` identifier) and `peakBagging`.
 
 ## API (64 names)
 
-Each entry gives the function's role and its practical use; the module's
-name in each heading heads the source file the entry lives in.
+Each entry gives the function's role and how it is used. The module name in
+each heading is the source file the entry lives in.
 
 ### Configuration — `src/config.js`
 
 #### `RELEASE_CONFIG`
-The deployment's numbers, frozen in one object: `chain` (sepolia),
+The deployment's parameters, frozen in one object: `chain` (`sepolia`),
 `BLOCK_SECONDS` (12), `VALIDITY_WINDOW_BLOCKS` (4), `MAX_HEIGHT_AHEAD_BLOCKS`
-(50400), `STIPEND_WEI` (0.03 ETH), `WEEK_BLOCKS` (50400), plus the localnet
-fixture width. Read a number here rather than typing it.
+(50400), `STIPEND_WEI` (0.03 ETH), `WEEK_BLOCKS` (50400) and the localnet
+fixture width.
 
 #### `MESSAGE_LANE_ROOT`
-`"m/44'/60'/23571113'/0/"` — the message lane's path prefix. The bank of
-keys this protocol signs with, and the source of every leaf.
+`"m/44'/60'/23571113'/0/"` — the derivation path prefix of the message keys,
+and the root of every leaf in the schedule.
 
 #### `VALIDITY_WINDOW_BLOCKS`, `SEPOLIA_BLOCK_SECONDS`, `MAX_HEIGHT_AHEAD_BLOCKS`, `STIPEND_WEI`, `WEEK_BLOCKS`, `LOCALNET_FIXTURE_COUNT`
-The named faces of `RELEASE_CONFIG`, the ones callers actually use: the
-window length, the block cadence, the ceiling, the stipend, a week at the
-Sepolia cadence, and the 8-leaf localnet fixture width.
+The individual values from `RELEASE_CONFIG`, under the names callers use: the
+window length in blocks, the block interval on Sepolia, the ceiling, the
+stipend, a week in blocks, and the width of the localnet test fixture (8).
 
 #### `DEFAULT_CHUNK`
-`6` — the measured fold-chunk law: one append is ~3.4M gas, six keys ~20M.
-The default `chunkSize` of the fold.
+`6` — the default `chunkSize` for the fold. One append costs about 3.4M gas
+and six keys about 20M, so this fits in a transaction nearly everywhere.
 
 #### `COURIER_PATH`
 `"44'/60'/0'/0/0"` — the ordinary Ethereum account that pays for the
@@ -118,218 +113,240 @@ deployment transaction.
 ### Lanes — derivation, `src/lanes.js`
 
 #### `deriveScheduleAddresses(device, count, laneRoot?)`
-Derives the first `count` addresses of the lane through a device adapter
-(`device.getAddress(path) → address`) — the hardware path. Returns
-`[{path, address}]`. The adapter is injected; this library never touches
-WebUSB.
+Derives the first `count` addresses of the key list through a device adapter
+(`device.getAddress(path)`, returning an address). Returns an array of
+`{path, address}`. This is the hardware path: the adapter is passed in, and
+the library never uses WebUSB itself.
 
 #### `deriveScheduleAddressesFromMnemonic(mnemonic, count, laneRoot?)`
-The same list derived from a mnemonic with ethers' HD walk — the script
-path and tests; production harvests from the device.
+The same list, derived from a mnemonic with ethers' HD derivation. Used by
+scripts and tests; production derives through the device.
 
 #### `deriveScheduleAddressesStream(mnemonic, count, opts?)`
-An async generator yielding `{path, address}` one at a time, yielding to the
-event loop every `yieldEvery` (default 250) addresses. This is what lets the
-fold start at leaf 0 instead of waiting for the whole list.
+An async generator that yields one `{path, address}` at a time and returns to
+the event loop every `yieldEvery` addresses (default 250). It lets the fold
+start at leaf 0 instead of waiting for the whole list to be derived.
 
 #### `deriveScheduleAddressesChunked(mnemonic, count, opts?)`
-The stream collected into an array. Same signature, same output.
+The stream collected into an array.
 
 #### `deriveCountForSepolia()`
-A week of windows at the Sepolia cadence: 12,600 addresses (the testing
-horizon; the four-month figure for production sits beside it in the source,
-commented out).
+The number of addresses for one week of windows at the Sepolia block interval:
+12,600. This is the testing horizon; the four-month value for production is
+in the source as a comment.
 
 #### `xpubForLane(mnemonic, laneRoot?)`
-The lane **stem** xpub: the extended key at the last hardened segment. An
-xpub cannot derive hardened children, so the stem is where the export ends —
-account 0 and the leaf index stay non-hardened, derivable from it.
+The extended public key at the lane's stem: the key at the last hardened
+segment of the path. An xpub cannot derive hardened children, so the stem is
+where the export stops. Account 0 and the leaf index are non-hardened and can
+be derived from it.
 
 #### `courierAddress(mnemonic, path?)`
-The courier account's address (the payer of the deployment transaction),
-derived at runtime rather than typed.
+The address of the account that pays for the deployment transaction, derived
+from the mnemonic rather than typed in.
 
 #### `verifyParentNode(node, deviceAdapter, leafCount?, log?)`
-The provenance gate: derive the first `leafCount` (default 3) leaves from the
-node and confirm each against the device adapter's `getAddress`. Throws on
-the first disagreement ("refusing to mine a schedule from this parent"), and
-returns `true` when all agree.
+Checks a derivation against the device before a full schedule is mined:
+derives the first `leafCount` leaves (default 3) from the node and compares
+each with the device adapter's `getAddress`. Throws on the first mismatch
+("refusing to mine a schedule from this parent") and returns `true` if they
+all agree.
 
 #### `encodeXpub(publicKeyHex, chainCodeHex, sha256, SigningKey)` / `makeFastNode(...)`
-The xpub encoder and the fast node wrapper — the pieces of the `xpubForLane`
-walk that a device-driven export needs, exported for that caller's reuse.
+The xpub encoder and the node wrapper used by `xpubForLane`. Exported for
+callers that build the xpub themselves from a device-derived public key and
+chain code.
 
 ### Mining a schedule — `src/mine.js`
 
 #### `mineFromXpub(provider, computeRootAddress, xpub, opts?)`
-**The one-call mine: xpub in, artifact out.** Streams the lane's addresses
-through the on-chain `computeRoot` oracle in `chunkSize` chunks (the oracle
-is a SerialRootBuilder or the SuccessionRegistry — the contract IS the
-reference, no Merkle math lives here), folding as it derives. Requires
-`count`; optional `onDeviceCheck` (the provenance gate, first three leaves),
-`onProgress`, `abortSignal`, `rpcUrl`, `chunkSize`. Returns the artifact
-plus `durationMs`.
+Mines a schedule from an xpub: pass the xpub, get the artifact. The addresses
+are derived and streamed through the on-chain `computeRoot` oracle in chunks
+of `chunkSize`, folding as they are derived. The oracle is a SerialRootBuilder
+or the SuccessionRegistry: the contract is the reference implementation, and
+no Merkle code runs here. `count` is required. Optional: `onDeviceCheck` (the
+provenance check on the first three leaves), `onProgress`, `abortSignal`,
+`rpcUrl`, `chunkSize`. Returns the artifact plus `durationMs`.
 
 #### `mineSchedule(provider, computeRootAddress, mnemonic, opts?)`
-The mnemonic-driven mine: the same fold over the lane's addresses derived
-from the mnemonic. Requires `count` (`LOCALNET_FIXTURE_COUNT` or
-`deriveCountForSepolia()`); same options.
+The same fold, with the addresses derived from a mnemonic. `count` is
+required (`LOCALNET_FIXTURE_COUNT` or `deriveCountForSepolia()`); the options
+are the same as `mineFromXpub`.
 
 #### `buildScheduleArtifact(provider, computeRootAddress, derivedAddresses, opts?)`
-The fold itself, taking already-derived addresses (an array or a stream) and
-driving the oracle chunk by chunk. Returns
+The fold on its own: takes addresses that have already been derived (an array
+or a stream) and calls the oracle chunk by chunk. Returns
 `{ version, lane, birthHeight, root, width, peaks, addresses, paths, … }`.
 
 #### `graftArtifact(provider, computeRootAddress, currentArtifact, newAddresses, opts?)`
-The graft dry-run: folds a **bounded** new batch onto an existing artifact and
-records both roots (what the wallet's root was, what it becomes). Refuses a
-batch larger than one transaction. A staleness guard (`walletAddress`) checks
-the artifact's root against the live `serialRoot()` first.
+Builds the artifact for a graft: folds a new batch onto an existing artifact
+without committing anything, and records the root before and after. The batch
+is limited to one transaction's worth. If `walletAddress` is given, the
+artifact's root is first checked against the wallet's live `serialRoot()`, and
+a mismatch throws.
 
 ### The lean artifact — `src/artifact.js`
 
-The schedule is remembered as its **derivation**, not its derived list: one
-xpub, the width, the peaks, the root — ~1 KB at any width, against ~138 MB
-for a year's address list (which will not fit in a browser's storage).
+A schedule is stored as its derivation rather than as its list of addresses:
+one xpub, the width, the peaks and the root. That is about 1 KB for any width,
+against about 138 MB for a year's list of addresses, which would not fit in
+browser storage.
 
 #### `makeLeanArtifact({ lane?, stemXpub, width, peaks, root, subSummits? })`
-Builds the lean record `{version, kind:"lean", lane, stemXpub, width, peaks,
-root, birthHeight}` from a mine's outputs. Validates: an xpub string, a
-positive width, `peaks.length === numOfPeaks(width)`, a root. `subSummits`
-(the mine's per-part summits) is optional and travels with the record.
+Builds the lean record `{version, kind: "lean", lane, stemXpub, width, peaks,
+root, birthHeight}` from a mine's output. It checks the xpub string, that the
+width is positive, that `peaks.length === numOfPeaks(width)`, and that a root
+is present. `subSummits` (the mine's per-part summits) is optional and is
+stored in the record.
 
 #### `leanLeafAddress(lean, i)`
-Address *i* of the schedule — derived from `stemXpub` at ~0.84 ms, never read
-from a list. This is the one derivation the sign path needs for window *i*.
+Returns address *i* of the schedule, derived from `stemXpub` in about 0.84 ms
+instead of read from a list. It is the only derivation the signing path needs
+for window *i*.
 
 #### `leanLeafDataAt(lean)`
-A lazy leaf-data accessor `leafAt(i)` — the function `partialMountain`
-accepts when no array exists. Each call is one child-key step plus the address
-recipe.
+Returns a function `leafAt(i)` that computes a leaf's data on demand. This is
+the form of leaf source that `partialMountain` accepts when there is no
+array. Each call is one child-key derivation and one hash.
 
 #### `anchorArtifact(provider, walletAddress, lean)`
-The integrity anchor: `peakBagging(lean.width, lean.peaks)` must equal the
-live `serialRoot()` on-chain. One `eth_call` and a handful of local hashes —
-call before any proof work at sign time. Throws with both roots if they
-disagree.
+Checks the artifact against the chain: `peakBagging(lean.width, lean.peaks)`
+must equal the wallet's live `serialRoot()`. This is one `eth_call` and a few
+local hashes; call it before doing any proof work at signing time. If the two
+roots differ it throws, reporting both.
 
 #### `parseArtifact(text)` / `serializeArtifact(artifact)`
-The round-trip: JSON out, wrapped and validated back in. A lean record
-without `stemXpub` is refused on parse.
+Converts an artifact to JSON and back, with validation on the way in. A lean
+record without `stemXpub` is rejected by `parseArtifact`.
 
 ### The serial signature — `src/sign.js`
 
 #### `serialSignPersonal(pc, cfg, log, DEVICE, artifact, birthHeight, validityWindow?, buildProof?)`
-The personal-lane entry point. `pc = { messageHex, height }` where
-`messageHex` is the message's bytes as hex without `0x` (hashed once with
-`keccak256`). Runs the shared pipeline: anchor → ceiling → window → key →
-proof → digest → device → blob. Returns `{blob, encoded}`. `cfg` carries
-`{ RPC, CHAIN_ID, WALLET, MNEMONIC, provider? }` — `provider` is the test
-seam. `DEVICE.signSerialDigest(path, digest)` returns the serialized
-signature (the hardware or software lane's primitive).
+Signs a personal-sign message. `pc = { messageHex, height }`, where
+`messageHex` is the message bytes in hex without `0x`; it is hashed once with
+`keccak256`. The function runs the full sequence: anchor the artifact to the
+chain, check the ceiling, derive the window, derive its key, build the proof,
+compute the digest, sign. Returns `{blob, encoded}`.
+
+`cfg` is `{ RPC, CHAIN_ID, WALLET, MNEMONIC, provider? }`. The optional
+`provider` exists so tests can substitute their own provider.
+`DEVICE.signSerialDigest(path, digest)` returns the serialized signature;
+that is the one call the hardware or software signer has to implement.
 
 #### `serialSignTypedData(pc, cfg, log, DEVICE, artifact, birthHeight, validityWindow?, buildProof?)`
-The EIP-712 sibling: `pc = { typedData: {types, primaryType, domain,
-message}, height }`. The wallet computes `TypedDataEncoder.hash(...)` and
-passes that bytes32 into the same pipeline. Everything after the digest is
-identical to the personal lane.
+The EIP-712 version. `pc = { typedData: {types, primaryType, domain,
+message}, height }`. The function computes `TypedDataEncoder.hash(...)` and
+passes the resulting bytes32 into the same pipeline. Everything after the
+digest is identical to `serialSignPersonal`.
 
 #### `serialProof(artifact, ordinal, {log}?)`
 The default proof builder: `partialMountain` over the artifact's tree at
-`ordinal` (1-based). Lean artifacts get the lazy leaf-data getter; fat
-artifacts map their address list up front. Returns
+`ordinal` (1-based). A lean artifact provides the on-demand leaf function; an
+older artifact type that stores the addresses maps its list up front. Returns
 `{leafPosition, summitPosition, summitHash, siblings}`.
 
 #### `makeProofBuilder(pool)`
-Wraps a parallel proof pool as a `buildProof` for `serialSignPersonal` /
-`serialSignTypedData`. Two pool shapes: `{proof: fn}` (a remote call — the
-offscreen handler, a test closure) or `{spawn, workerUrl, …}` (a local pool,
-`parallelProof`'s own options). Returns `(artifact, ordinal, {emit, log}) →
-proof` — same shape as `serialProof`, bit-for-bit.
+Turns a pool that produces proofs in parallel into a `buildProof` function for
+`serialSignPersonal` or `serialSignTypedData`. The pool takes one of two
+forms: `{proof: fn}`, a function that returns a proof (for example a call to
+another context or a test closure), or `{spawn, workerUrl, …}`, which runs
+`parallelProof` directly. The result is a function
+`(artifact, ordinal, {emit, log}) → proof`, returning the same value as
+`serialProof`, bit for bit.
 
 #### `serialDigestJS(height, message)`
 The digest a message key signs: `keccak256(abi.encode("SerialSigner", uint64
-height, bytes32 message))`. Byte-identical to the contract's
-`serialDigest` — the interop must.
+height, bytes32 message))`. It must be byte-identical to the contract's
+`serialDigest`, so that the signature verifies on-chain.
 
 #### `windowOfJS(height, birthHeight, validityWindow)`
-The window a height names: `(height − birthHeight) / validityWindow` in
-uint64 arithmetic (BigInt division). Truncates negatives toward zero — the
-caller must check the lower bound.
+The window that a height falls in: `(height − birthHeight) / validityWindow`,
+as BigInt division. It truncates negative values toward zero, so the caller
+must check the lower bound itself.
 
 #### `ceilingCheck(provider, wallet, height)`
-The live policy read: `{ ok, height, current, maxAhead }` from
+Reads the live policy: `{ ok, height, current, maxAhead }` from
 `block.number` and the wallet's `maxHeightAhead()`. `ok` is
-`height ≤ current + maxAhead`. The caller renders the refusal.
+`height ≤ current + maxAhead`. Whether to display a refusal is up to the
+caller.
 
 #### `CEILING_REFUSAL`
-The policy message, verbatim.
+The policy message, as a string.
 
 ### Proofs — the fold engine, `src/fold-coordinator.js` + `src/fold-range.js`
 
 #### `foldCoordinator(opts)`
-**The parallel mine.** Spawns a capped pool of workers, dispatches the
-width's decomposition as leaf ranges, collects each part's summit by id and
-merges the chain with `mergeState`. `opts = { spawn, workerUrl, xpub, width,
-subSize?, cap?, partLeaves?, onSummit? }` — `spawn(workerUrl)` returns a
-browser-shaped handle `{postMessage, onmessage, onerror, terminate}` (the
-caller brings the spawner: `nodeWorkerSpawner` for Node, a `Worker` wrapper
-for the browser). Returns `{root, width, peaks, subSummits}` — the same
-triple the oracle produces. Workers derive their own leaves; only 32-byte
-summits cross the wire.
+Folds a whole schedule in parallel. It starts a capped pool of workers, gives
+each one a leaf range from the width's decomposition, collects the summits by
+id, and merges them with `mergeState`.
+
+`opts = { spawn, workerUrl, xpub, width, subSize?, cap?, partLeaves?,
+onSummit? }`. `spawn(workerUrl)` must return a handle with the browser
+`Worker` interface, `{postMessage, onmessage, onerror, terminate}`. The
+caller supplies the spawner: `nodeWorkerSpawner` for Node, or a wrapper around
+`new Worker(url)` in a browser.
+
+Returns `{root, width, peaks, subSummits}`, the same values the oracle
+produces. Workers derive their own leaves, and only 32-byte summits are
+passed between workers.
 
 #### `nodeWorkerSpawner(url)`
-The Node adapter for `foldCoordinator` / `parallelProof`: a
-`worker_threads` Worker wrapped in the browser-shaped handle. Nets only —
-production imports `foldCoordinator`, not this.
+The Node version of the spawner, for `foldCoordinator` and `parallelProof`:
+it wraps a `worker_threads` Worker in the same handle interface. It is only
+for Node use; in the browser, pass your own spawner.
 
 #### `foldRange({ xpub, startIdx, endIdx, subSize?, targetOrdinal?, onProgress? })`
-**The worker's engine.** Folds one part — `[startIdx, endIdx)` — by
-deriving its leaves locally and folding in `subSize` (default 1024)
-sub-chunks, merging pairwise. Returns `{root, width, peaks, summitHash}`
-(plus `localPath` when `targetOrdinal` is given). Pure: no RPC, no storage,
-no timers.
+Folds one part of the schedule, the leaf range `[startIdx, endIdx)`. It
+derives the leaves locally and folds them in sub-chunks of `subSize` (default
+1024), merging as it goes. Returns `{root, width, peaks, summitHash}`, plus
+`localPath` when `targetOrdinal` is given. It does no RPC, no storage and no
+timers, so it runs unchanged inside a worker.
 
 #### `parallelProof(opts)`
-**The drop-in replacement for `partialMountain` on the sign path**: same
-inputs (`xpub, width, ordinal, peaks`), same output shape. Splits the
-covering mountain into aligned sub-mountains, runs each as a derivation job,
-stitches the siblings and seals the climb on the stored peak.
+Produces the same proof as `partialMountain`, but in parallel: same inputs
+(`xpub, width, ordinal, peaks`), same output shape. It splits the mountain
+that contains the ordinal into aligned sub-mountains, folds each one in a
+worker, stitches the siblings and verifies that the climb ends at the stored
+peak.
+
 `opts = { spawn, workerUrl, xpub, width, ordinal, peaks, subSize?,
-subsPerMountain?, cap?, subSummits?, fineSplit?, onProgress?, onStage? }`.
-The `subSummits` an artifact carries are read in place of re-folding.
+subsPerMountain?, cap?, subSummits?, fineSplit?, onProgress?, onStage? }`. If
+the artifact carries `subSummits`, they are used instead of re-folding those
+sub-mountains.
 
 #### `stitchSiblings({ localPath, subSummitPos, subs, summitPos, baseLeaf? })`
-The read-path stitcher: from the target sub-mountain's local path, the
-sub-summits and the mountain's summit, assemble the global sibling array in
-Solidity order — `siblings[i]` the sibling at height `i+1` going up.
+Builds the full sibling array from the target sub-mountain's local path, the
+sub-summits and the mountain's summit. The result is in the contract's order:
+`siblings[i]` is the sibling at height `i+1`, going up.
 
 #### `verifyStitched({ leafOrdinal, leafDataHash, siblings, peak })`
-The parallel path's seal: climb the leaf up the stitched siblings and require
-it to land on the stored peak. A wrong stored sub-summit or peak fails the
-seal loudly.
+The check that closes the parallel path: it climbs the leaf up the stitched
+siblings and requires the result to equal the stored peak. A wrong stored
+sub-summit or peak makes this throw.
 
 #### `clampFineSplit(want, span)`
-The worker count clamped to what an entry's geometry allows: a power of two
-dividing the span, slice ≥ 2 leaves.
+Clamps a requested worker count to what the entry's size allows: a power of
+two that divides the span, leaving at least two leaves per worker.
 
 ### Helpers — `src/helpers.js`
 
 #### `underfundCheck(provider, wallet, spentWei?)`
-The underfunding check: reads the wallet's `stipend()` and `signer()`,
-estimates the crown's gas, and returns the numbers
-`{balance, stipend, gasHeadroom, after, needed, underfunded, crown}` — the
-caller renders the policy. Chain values only; the selector is never typed by
-hand.
+Checks whether the wallet has enough to pay what it owes. It reads the
+wallet's `stipend()` and `signer()`, estimates the signer's gas, and returns
+`{balance, stipend, gasHeadroom, after, needed, underfunded, crown}`. It
+returns the numbers only; displaying them is the caller's job. All values are
+read from the chain, and the function selects are computed from the
+signatures, never written out.
 
 #### `estimateGasLimit(provider, txish, log, fallback?)`
-Gas limit with +30% headroom, falling back to `fallback` on a failed estimate.
+Estimates a gas limit with 30% added, and returns `fallback` if the estimate
+fails.
 
-### The MMR dialect — re-exported from `mmr-js`
+### The MMR functions — re-exported from `mmr-js`
 
-The schedule is an MMR; the proof functions below are the `mmr-js` dialect
-re-exported from the barrel. Their full description lives in that
-repository's README.
+The schedule is a Merkle Mountain Range, and the functions below are
+`mmr-js`'s, re-exported here so that one import gives you both. They are
+documented in full in the `mmr-js` README.
 
 Structure: `heightAt(index)`, `getChildren(index)`, `isLeaf(index)`,
 `getSize(width)`, `getLeafIndex(width)`, `numOfPeaks(width)`,
@@ -346,33 +363,32 @@ chunkLeaves, baseShift?)`, `decompose(width)`, `pyramidFold(leafData)`.
 ## Getting a genesis root
 
 The genesis mine builds the schedule from an extended key and commits its
-root. The fold is driven by the contract's own `computeRoot` oracle — you
-pass a provider and the oracle's address (a `SerialRootBuilder` on the chain),
-and the library does the chunking.
+root on-chain. The fold calls the contract's own `computeRoot`: pass a
+provider and the oracle's address (a `SerialRootBuilder`), and the library
+handles the chunking.
 
 ```js
 import { JsonRpcProvider } from "ethers";
 import { mineFromXpub, xpubForLane, MESSAGE_LANE_ROOT, LOCALNET_FIXTURE_COUNT } from "succession-library-js";
 
 const provider = new JsonRpcProvider("https://rpc.sepolia.org");
-const xpub = xpubForLane(mnemonic);                       // the lane stem xpub
+const xpub = xpubForLane(mnemonic);                       // the xpub at the lane's stem
 
 const artifact = await mineFromXpub(provider, ORACLE_ADDRESS, xpub, {
-  count: LOCALNET_FIXTURE_COUNT,                          // the caller owns the horizon
+  count: LOCALNET_FIXTURE_COUNT,                          // you decide how many keys
   onProgress: ({ phase, done, total }) => console.log(phase, done, total),
 });
 console.log(artifact.root, artifact.width, artifact.peaks);
 ```
 
-The mnemonic form (`mineSchedule`) does the same with the secret in hand.
-Whatever you mined, the **root** and **width** are what the deployment
-inscribes on-chain (`initialize` / `serialRoot`), and `birthHeight` is
-stamped when the deployment lands.
+`mineSchedule` does the same when you have the mnemonic rather than the xpub.
+The `root` and `width` it returns are what the deployment records on-chain
+(`initialize` / `serialRoot`); `birthHeight` is the block of the deployment.
 
 ## Storing the artifact for later signing
 
-The schedule memory is the **lean artifact**: the derivation, not the list.
-Persist its JSON — it is ~1 KB at any width.
+Store the **lean artifact**, which holds the derivation rather than the list
+of addresses. It is about 1 KB for any width, so its JSON is what you keep.
 
 ```js
 import { makeLeanArtifact, serializeArtifact, parseArtifact, xpubForLane } from "succession-library-js";
@@ -387,9 +403,9 @@ const stored = serializeArtifact(lean);                  // write this JSON
 const back = parseArtifact(stored);                      // read it back later
 ```
 
-What the record carries: `lane`, `stemXpub`, `width`, `peaks`, `root`,
-`birthHeight`. Addresses are derived on demand
-(`leanLeafAddress(lean, w)`, ~0.84 ms) and never stored.
+The record holds `lane`, `stemXpub`, `width`, `peaks`, `root` and
+`birthHeight`. No addresses are stored: `leanLeafAddress(lean, w)` derives one
+in about 0.84 ms when it is needed.
 
 ## Signing a message — the serial path
 
@@ -397,12 +413,12 @@ What the record carries: `lane`, `stemXpub`, `width`, `peaks`, `root`,
 import { serialSignPersonal, serialDigestJS, VALIDITY_WINDOW_BLOCKS } from "succession-library-js";
 
 const height = birthHeight + 2 * VALIDITY_WINDOW_BLOCKS + 1;   // window 2 is open
-const pc = { messageHex: "68656c6c6f", height };               // "hello" as bytes, no 0x
+const pc = { messageHex: "68656c6c6f", height };               // "hello", hex bytes, no 0x
 
-const cfg = { RPC, CHAIN_ID, WALLET, MNEMONIC };             // the wallet + mnemonic
-const DEVICE = {                                              // the signing primitive
+const cfg = { RPC, CHAIN_ID, WALLET, MNEMONIC };             // the wallet and its mnemonic
+const DEVICE = {                                              // the signing device
   getAddress: async (path) => ...,
-  signSerialDigest: async (path, digest) => ...,              // the device signs the digest
+  signSerialDigest: async (path, digest) => ...,              // signs the digest
 };
 
 const { blob, encoded } = await serialSignPersonal(
@@ -412,10 +428,10 @@ const { blob, encoded } = await serialSignPersonal(
 // encoded = the ABI encoding of that struct, in the contract's order
 ```
 
-`serialSignPersonal` runs the whole gate before the device is asked:
-anchor the artifact to the live root, check the ceiling, derive the window,
-derive its key, build the proof, compute the digest, sign. The device is
-consulted only if every gate passes. The typed-data lane is the same call:
+`serialSignPersonal` performs every check before it asks the device to sign:
+it checks the artifact against the chain's root, checks the ceiling, derives
+the window and its key, builds the proof and computes the digest. The device
+is called only if all of them pass. The EIP-712 version is the same call:
 
 ```js
 const { encoded } = await serialSignTypedData(
@@ -423,26 +439,23 @@ const { encoded } = await serialSignTypedData(
   cfg, console.log, DEVICE, lean, birthHeight);
 ```
 
-`serialDigestJS(height, message)` is the digest the key signs and
-`serialSignPersonal`'s `buildProof` argument (the last one) is where a
-different proof source plugs in — see below.
+The last argument, `buildProof`, is where a different source of proofs can be
+supplied; the next section uses it.
 
 ## Signing with workers — the parallel proof
 
-On a large schedule, `partialMountain` (the serial proof builder) re-folds the
-target's whole mountain: expensive at 2^21 leaves. `parallelProof` does the
-same work in aligned sub-mountains spread over worker threads, and the
-artifact's stored `subSummits` let most of them be answered from storage
-instead of folded. The result is the same proof — bit-for-bit — and therefore
-the same blob.
+On a large schedule, the default proof builder re-folds the whole mountain
+that contains the target leaf, which is expensive at 2^21 leaves.
+`parallelProof` does the same work in sub-mountains spread over worker
+threads, and the artifact's stored `subSummits` let it answer most of them
+from storage instead of folding them. The proof is the same as the serial
+one, bit for bit, and so is the resulting blob.
 
-Workers speak one contract: `foldRange({xpub, startIdx, endIdx, subSize,
-targetOrdinal})` in, `{ok, summitHash, localPath?}` out.
+A worker gets one message, `{xpub, startIdx, endIdx, subSize, targetOrdinal}`,
+and answers with `foldRange`'s result, `{ok, summitHash, localPath?}`:
 
 ```js
-// chunk-worker.js (browser Worker) / chunk-worker.cjs (Node worker_threads)
-// receives {xpub, startIdx, endIdx, subSize, targetOrdinal} and answers with
-// foldRange's result:
+// chunk-worker.js (browser Worker) or chunk-worker.cjs (Node worker_threads)
 const { parentPort } = require("node:worker_threads");
 parentPort.on("message", async (msg) => {
   const { foldRange } = await import("succession-library-js");
@@ -454,14 +467,14 @@ parentPort.on("message", async (msg) => {
 });
 ```
 
-Then wire a pool into the same sign call — the proof builder is the only
-argument that changes:
+With such a worker, pass a proof builder to the same sign call; nothing else
+changes:
 
 ```js
 import { nodeWorkerSpawner, makeProofBuilder, serialSignPersonal } from "succession-library-js";
 
 const spawn = nodeWorkerSpawner(workerPath);                      // Node
-// Browser: spawn = async () => new Worker(chunkWorkerUrl) wrapped as
+// In a browser: spawn = async () => a Worker wrapping chunkWorkerUrl as
 // {postMessage, onmessage, onerror, terminate}
 
 const buildProof = makeProofBuilder({ spawn, workerUrl: workerPath, subSize: 1024, subsPerMountain: 8 });
@@ -469,41 +482,39 @@ const { blob, encoded } = await serialSignPersonal(
   pc, cfg, log, DEVICE, lean, birthHeight, VALIDITY_WINDOW_BLOCKS, buildProof);
 ```
 
-The parallel path is used only when the artifact is **lean** (it needs the
-stem xpub). `makeProofBuilder` accepts an already-made pool
-(`{proof: fn}` — an offscreen handler, a test closure) or the local pool
-options above. Use the parallel builder when the schedule is big enough that
-the serial fold would exceed the window.
+The parallel path requires a lean artifact, because it needs the stem xpub.
+`makeProofBuilder` also accepts a function that returns a proof
+(`{proof: fn}`), for use when the workers live in another context.
+Use the parallel builder when the serial proof would take longer than a
+window.
 
-### What parallelism buys
+### The cost of parallelism
 
-The fold is the only parallel work — the merge is serial and cheap (one
-`mergeState` per part, a few hash calls). The cost of a worker is its
-startup, so a pool is paid for by the width: on the developer's machine the
-sequential oracle-bound mine is the reference until a month's worth of
-leaves (54,000), past which the worker pool is the path taken. The numbers
-that justify this are in the host project's notes; the library itself only
-promises that the parallel result is the same root and the same proof.
-`parallelProof` returns `{leafPosition, summitPosition, summitHash,
-siblings}` exactly as `partialMountain` does, whichever path is taken.
+The fold is the only part that runs in parallel; merging the parts is serial
+and cheap, one `mergeState` per part. Starting a worker has a cost, so the
+pool only pays off above a certain width: on the author's machine the serial
+mine is used up to a month of leaves (54,000) and the worker pool above it.
+The library guarantees only that the parallel result equals the serial one:
+same root, same proof.
 
 ### Two requirements for the parallel path
 
-1. **The alignment law.** Part boundaries must coincide with the binary
-   decomposition of the total width (a power-of-two multiple of the part).
-   A part that straddles a mountain boundary builds a different structure
-   and the composed root will not equal the sequential one. The coordinator
-   and `foldRange` enforce it; callers supplying their own part lists must
-   satisfy it.
-2. **The proof continuity rule.** The stitched siblings are the target
-   sub-mountain's local path followed by one neighbouring summit per merge
-   level; above the covering mountain the other peaks ride the blob's `peaks`
-   array. `stitchSiblings` implements it, `verifyStitched` seals it.
+1. **Alignment.** Part boundaries must fall on the binary decomposition of
+   the total width, so a part is a power-of-two multiple of the leaf count.
+   A part that crosses a mountain boundary builds a different structure, and
+   the merged root will not equal the sequential one. The coordinator and
+   `foldRange` enforce this; callers who supply their own parts must respect
+   it.
+2. **Proof continuity.** The stitched siblings are the local path within the
+   target sub-mountain followed by one neighbouring summit per merge level.
+   Above the mountain that contains the ordinal, the other peaks are carried
+   in the blob's `peaks` array. `stitchSiblings` builds this array and
+   `verifyStitched` checks it.
 
 ## A worked example: commit, prove, verify (offline)
 
-The same path with no RPC: fold the lane's addresses into a root, build the
-lean record, and recover the signer from the digest.
+The same path without an RPC: fold the addresses into a root, build the lean
+record, and recover the signer from the digest.
 
 ```js
 import { Mnemonic, HDNodeWallet, ethers } from "ethers";
@@ -516,7 +527,7 @@ import {
 
 const MNEMONIC = Mnemonic.fromEntropy("0x" + "11".repeat(16)).phrase;
 
-// 1. The leaves: the lane's addresses, data-hashed.
+// 1. The leaves: the lane's addresses (the key list), data-hashed.
 const leaves = deriveScheduleAddressesFromMnemonic(MNEMONIC, LOCALNET_FIXTURE_COUNT, MESSAGE_LANE_ROOT);
 const data = leaves.map((l) => ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(["address"], [l.address])));
 
@@ -555,8 +566,8 @@ ethers.recoverAddress(digest, sig) === leanLeafAddress(lean, Number(window));   
 
 ## Licence
 
-CC0 1.0 for this repository's additions (`LICENSE`); the `mmr-js` dialect
-surface it re-exports stays under that project's MIT/CC0 terms (`LICENSE-MMR`
-carries the MIT text it inherits from
-[wanseob/solidity-mmr](https://github.com/wanseob/solidity-mmr)). See the
-Credits section above for the honest division of labour.
+The code in this repository is released into the public domain under CC0 1.0
+(`LICENSE`). The `mmr-js` functions it re-exports remain under that project's
+MIT licence (`LICENSE-MMR` reproduces the MIT text that originated in
+[wanseob/solidity-mmr](https://github.com/wanseob/solidity-mmr)); see
+Credits above for the details.
