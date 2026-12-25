@@ -1,0 +1,19 @@
+SUCCESSION-LIBRARY-JS LICENSE LAYER
+====================================
+
+The Succession protocol documentation, the tests, the lean artifact
+(memory) shape, and the additions made in this repository are dedicated to
+the public domain:
+
+  CC0 1.0 (Creative Commons Zero)
+  https://creativecommons.org/publicdomain/zero/1.0/
+
+The Merkle Mountain Range dialect this library re-exports comes from
+mmr-js (https://github.com/kayagoban/mmr-js), which is itself a JavaScript
+port of wanseob/solidity-mmr (MIT, (c) 2019 Wanseob Lim). That ported
+dialect is governed by the MIT licence reproduced in LICENSE-MMR, which
+travelled with the mmr-js package; this repository re-exports the dialect
+but does not copy or reimplement it, so the MIT licence governs that part
+and the attribution to Wanseob Lim travels with it.
+
+package.json declares the combination:  "(MIT OR CC0-1.0)"
