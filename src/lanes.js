@@ -3,7 +3,7 @@
 // Extracted from PQSidecar plugin/src/succession_library.js (Dec 26 2026).
 
 import { HDNodeWallet, Mnemonic } from "ethers";
-import { MESSAGE_LANE_ROOT, COURIER_PATH, VALIDITY_WINDOW_BLOCKS, SEPOLIA_BLOCK_SECONDS } from "./config.js";
+import { MESSAGE_LANE_ROOT, COURIER_PATH } from "./config.js";
 
 export { MESSAGE_LANE_ROOT, COURIER_PATH };
 
@@ -81,17 +81,6 @@ export async function deriveScheduleAddressesChunked(
     out.push(leaf);
   }
   return out;
-}
-
-/// A year's worth of message-key addresses at the Sepolia cadence.
-/// SEPOLIA-ONLY. The one-week test horizon (Dec 19).
-export function deriveCountForSepolia() {
-  // ONE-WEEK RUNWAY FOR TESTING (project order, Dec 19 — "set the leaves
-  // back to 1 week's worth and let's move on to other testing"): 12,600
-  // addresses, ~35 s at the measured 355 addr/s. The FOUR-MONTH ruling
-  // (below) stands for PRODUCTION; this test horizon keeps walks brisk.
-  // (commented: the 4-month line) return Math.round((120 * 24 * 3600) / (VALIDITY_WINDOW_BLOCKS * SEPOLIA_BLOCK_SECONDS));
-  return Math.round((7 * 24 * 3600) / (VALIDITY_WINDOW_BLOCKS * SEPOLIA_BLOCK_SECONDS));
 }
 
 // ---------------------------------------------------------------------------

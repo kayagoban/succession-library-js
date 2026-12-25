@@ -104,8 +104,8 @@ the values a Sepolia deployment inscribes:
   It is the divisor in `window = (height − birthHeight) / validityWindow`, so
   the sign functions take it as a required argument (`validityWindow`); the
   deployed wallet is the authority (`SerialSigner.validityWindow`).
-- `SEPOLIA_BLOCK_SECONDS` (12) — the block interval, used only to convert a
-  wall-clock span into a leaf count in `deriveCountForSepolia`.
+- `SEPOLIA_BLOCK_SECONDS` (12) — the block interval (kept for callers converting
+  a wall-clock span into a leaf count).
 - `MAX_HEIGHT_AHEAD_BLOCKS` (50400) — the ceiling the deployment starts with:
   `isValidSerialSignature` rejects a height above `block.number +
   maxHeightAhead`. Passed to `createWallet`; read from the wallet at verify
@@ -140,11 +140,6 @@ start at leaf 0 instead of waiting for the whole list to be derived.
 
 #### `deriveScheduleAddressesChunked(mnemonic, count, opts?)`
 The stream collected into an array.
-
-#### `deriveCountForSepolia()`
-The number of addresses for one week of windows at the Sepolia block interval:
-12,600. This is the testing horizon; the four-month value for production is
-in the source as a comment.
 
 #### `xpubForLane(mnemonic, laneRoot?)`
 The extended public key at the lane's stem: the key at the last hardened

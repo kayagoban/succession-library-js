@@ -18,7 +18,7 @@ export {
 export {
   deriveScheduleAddresses, deriveScheduleAddressesFromMnemonic,
   deriveScheduleAddressesStream, deriveScheduleAddressesChunked,
-  deriveCountForSepolia, xpubForLane, courierAddress,
+  xpubForLane, courierAddress,
   verifyParentNode, encodeXpub, makeFastNode,
 } from "./lanes.js";
 
