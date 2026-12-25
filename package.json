@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "ethers": "^6.18.0",
-    "mmr-js": "file:../mmr-js"
+    "mmr-js": "github:kayagoban/mmr-js"
   },
   "license": "(MIT OR CC0-1.0)"
 }
