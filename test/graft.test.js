@@ -173,8 +173,8 @@ const gen1Addresses = deriveScheduleAddressesFromMnemonic(FIXTURE_MNEMONIC, GEN1
 const gen2Addresses = deriveScheduleAddressesFromMnemonic(FIXTURE_MNEMONIC, GEN1 + GRAFT, MESSAGE_LANE_ROOT)
   .slice(GEN1).map((a) => a.address);
 
-// the birth artifact: gen-1 folded by the ORACLE (incremental appends —
-// what the tree "really" is; the pipeline's birth artifact comes from the
+// the deployment artifact: gen-1 folded by the ORACLE (incremental appends —
+// what the tree "really" is; the pipeline's deployment artifact comes from the
 // computeRoot oracle, pinned equivalent in G1)
 const gen1Data = gen1Addresses.map(addrRecipe);
 const oracleGen1 = buildFullTree(gen1Data);
@@ -247,7 +247,7 @@ test("G3: staleness — a gen-1 proof built on PRE-graft peaks fails post-graft"
 });
 
 test("G4: summit anchoring survives the graft — gen-2 window proofs anchor to post-graft peaks", () => {
-  // window 11 (gen-2, the first window beyond the birth width): its proof
+  // window 11 (gen-2, the first window beyond the deployment width): its proof
   // must rebuild a summit equal to the post-graft stored peak.
   const w = 11;
   const proof = partialMountain(postGraftArtifact.addresses.map(addrRecipe), w + 1, postGraftArtifact.peaks);
@@ -301,7 +301,7 @@ test("G7: peaks length tracks width across power-of-two boundaries", () => {
   // rewrite is not a uniform grow — the peak ARRAY changes shape.
   assert.equal(numOfPeaks(8), 1n);
   assert.equal(numOfPeaks(12), 2n);
-  assert.equal(birthArtifact.peaks.length, 1, "birth artifact (width 8): one peak");
+  assert.equal(birthArtifact.peaks.length, 1, "deployment artifact (width 8): one peak");
   assert.equal(postGraftArtifact.peaks.length, 2, "post-graft artifact (width 12): two peaks");
   // the fold noticed, without being told
   assert.deepEqual(folded.newPeaks.length, 2);

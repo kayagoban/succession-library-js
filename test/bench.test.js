@@ -107,7 +107,7 @@ for (const W of SCALE_WIDTHS) {
   };
 }
 
-const BIRTH = 1000n, VW = BigInt(VALIDITY_WINDOW_BLOCKS);
+const DEPLOY = 1000n, VW = BigInt(VALIDITY_WINDOW_BLOCKS);
 const WINDOW = 5;
 const signingKey = new SigningKey(
   HDNodeWallet.fromSeed(Mnemonic.fromPhrase(MNEMONIC).computeSeed())
@@ -125,7 +125,7 @@ for (let i = 0; i < 20; i++) {
 for (let i = 0; i < N; i++) {
   const msg = `benchmark message ${i}`;
   const msgHash = ethers_.keccak256(ethers_.toUtf8Bytes(msg));
-  const height = BIRTH + BigInt(WINDOW) * VW + BigInt(Number(i % Number(VW))); // wander within window 5
+  const height = DEPLOY + BigInt(WINDOW) * VW + BigInt(Number(i % Number(VW))); // wander within window 5
   const all = performance.now();
 
   let a = performance.now();

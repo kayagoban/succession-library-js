@@ -353,7 +353,7 @@ const SWAP_LEAN = (() => {
     artifact: {
       version: 1, kind: "lean", lane: MESSAGE_LANE_ROOT,
       stemXpub: xpub, width: W, peaks, root: peakBagging(W, peaks),
-      birthHeight: 1000,
+      deployHeight: 1000,
     },
     xpub,
   };
@@ -384,9 +384,9 @@ function swapDevice() {
 
 test("P5: serialSignPersonal with a makeProofBuilder builder == the serial path (bit-for-bit), contract accepts it", async () => {
   const { artifact, xpub } = SWAP_LEAN;
-  const birth = 1000;              // birthHeight
+  const deployment = 1000;              // deployHeight
   const vw = 4;                    // validityWindow (matches default)
-  const now = birth + 20;          // window 5 open
+  const now = deployment + 20;          // window 5 open
   const height = now + 2;          // ceiling ok (maxAhead 100)
   const walletAddr = ethers.Wallet.createRandom().address;
   const messageHex = ethers.keccak256(ethers.toUtf8Bytes("swap net message")).slice(2);
@@ -401,13 +401,13 @@ test("P5: serialSignPersonal with a makeProofBuilder builder == the serial path 
   const log = (m) => logs.push(m);
 
   // 1) serial path (no pool)
-  const serialRes = await serialSignPersonal(pc, baseCfg, log, device, artifact, birth, vw);
+  const serialRes = await serialSignPersonal(pc, baseCfg, log, device, artifact, deployment, vw);
 
   // 2) parallel path (pool configured)
   const workerPath = makeNodeWorker();
   const spawn = nodeWorkerSpawner(workerPath);
   const buildProof = makeProofBuilder({ spawn, workerUrl: workerPath, subSize: 4, subsPerMountain: 8 });
-  const parallelRes = await serialSignPersonal(pc, baseCfg, log, device, artifact, birth, vw, buildProof);
+  const parallelRes = await serialSignPersonal(pc, baseCfg, log, device, artifact, deployment, vw, buildProof);
 
   assert.equal(parallelRes.encoded, serialRes.encoded, "the pool-assembled blob is bit-for-bit the serial blob");
   assert.deepEqual(
@@ -438,7 +438,7 @@ function messageHashOf(messageHex) {
 // sub-mountain summits), the only honest progress in the whole pipeline.
 test("P6: cfg.onProgress phases in order, proof carries a real fraction", async () => {
   const { artifact } = SWAP_LEAN;
-  const birth = 1000, vw = 4, now = birth + 20, height = now + 2;
+  const deployment = 1000, vw = 4, now = deployment + 20, height = now + 2;
   const messageHex = ethers.keccak256(ethers.toUtf8Bytes("progress net")).slice(2);
   const provider = swapShim(artifact.root, now, 100);
   const device = swapDevice();
@@ -450,7 +450,7 @@ test("P6: cfg.onProgress phases in order, proof carries a real fraction", async 
     onProgress: (e) => events.push(e),
   };
   const buildProof = makeProofBuilder({ spawn: nodeWorkerSpawner(workerPath), workerUrl: workerPath, subSize: 4, subsPerMountain: 8 });
-  await serialSignPersonal({ messageHex, height }, cfg, () => {}, device, artifact, birth, vw, buildProof);
+  await serialSignPersonal({ messageHex, height }, cfg, () => {}, device, artifact, deployment, vw, buildProof);
 
   const phases = events.map((e) => e.phase);
   // order: anchor → ceiling → window → key → proof → digest → device → blob

@@ -205,7 +205,7 @@ test("S4: ceiling refusal happens BEFORE the device is consulted", async () => {
   assert.equal(device.consulted, 0, "a doomed height must never reach the device");
 });
 
-test("S5: lower-bound refusal — height before birthHeight", () => {
+test("S5: lower-bound refusal — height before deployHeight", () => {
   assert.throws(() => {
     const bh = BigInt(BIRTH_HEIGHT);
     if (BigInt(BIRTH_HEIGHT - 10) < bh) throw new Error("predates the schedule");

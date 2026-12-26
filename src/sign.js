@@ -27,10 +27,10 @@ import { parallelProof } from "./fold-coordinator.js";
 //
 // @param pc      { typedData: { types, primaryType, domain, message },
 //                  height }   (primaryType is read from types when absent)
-// @param cfg, log, DEVICE, artifact, birthHeight, validityWindow
+// @param cfg, log, DEVICE, artifact, deployHeight, validityWindow
 //                exactly as serialSignPersonal (validityWindow is required)
 // ============================================================================
-export async function serialSignTypedData(pc, cfg, log, DEVICE, artifact, birthHeight, validityWindow, buildProof = serialProof) {
+export async function serialSignTypedData(pc, cfg, log, DEVICE, artifact, deployHeight, validityWindow, buildProof = serialProof) {
   if (pc?.height == null) throw ({ code: -32602, message: "missing height param (serial signatures are height-bound)" });
   const td = pc.typedData;
   if (!td || !td.types || !td.domain || td.message == null)
@@ -41,7 +41,7 @@ export async function serialSignTypedData(pc, cfg, log, DEVICE, artifact, birthH
   const typedHash = TypedDataEncoder.hash(td.domain, td.types, td.message);
   log(`typed hash: ${typedHash}`);
   return await serialSignMessageHash(typedHash, pc.height, cfg, log, DEVICE, artifact,
-    birthHeight, validityWindow, buildProof);
+    deployHeight, validityWindow, buildProof);
 }
 
 /// The reference proof builder: the sibling path for the leaf at `ordinal`
@@ -96,7 +96,7 @@ export function makeProofBuilder(pool) {
 // ceiling, window, key, proof, digest, device, blob — with the message
 // digest passed in explicitly. serialSignPersonal (personal lane) and
 // serialSignTypedData (EIP-712 lane) each compute their hash and call here.
-async function serialSignMessageHash(messageHash, height, cfg, log, DEVICE, artifact, birthHeight,
+async function serialSignMessageHash(messageHash, height, cfg, log, DEVICE, artifact, deployHeight,
                                     validityWindow, buildProof = serialProof) {
   const provider = makeProvider(cfg);
   if (!messageHash) throw ({ code: -32602, message: "missing message param" });
@@ -127,12 +127,12 @@ async function serialSignMessageHash(messageHash, height, cfg, log, DEVICE, arti
   } else if (!artifact?.addresses?.length || !artifact?.peaks) {
     throw ({ code: -32602, message: "schedule artifact missing (cannot prove window membership)" });
   }
-  if (birthHeight == null) throw ({ code: -32602, message: "birthHeight required (window math is anchored at deployment)" });
+  if (deployHeight == null) throw ({ code: -32602, message: "deployHeight required (window math is anchored at deployment)" });
   if (validityWindow == null) throw ({ code: -32602, message: "validityWindow required (the wallet's window length in blocks)" });
 
   const heightBN = BigInt(height);
   const vw = BigInt(validityWindow);
-  const bh = BigInt(birthHeight);
+  const bh = BigInt(deployHeight);
 
   // -- Step 1: ceiling + lower bound (the plugin's own policy gates) -------
   emit("ceiling");
@@ -144,7 +144,7 @@ async function serialSignMessageHash(messageHash, height, cfg, log, DEVICE, arti
     throw err;
   }
   log(`ceiling ok: height ${verdict.height} <= ${verdict.current} + ${verdict.maxAhead}`);
-  if (heightBN < bh) throw ({ code: -32602, message: `height ${height} predates the schedule (birthHeight ${bh})` });
+  if (heightBN < bh) throw ({ code: -32602, message: `height ${height} predates the schedule (deployHeight ${bh})` });
 
   // -- Step 2: the window the height names ----------------------------------
   emit("window");
@@ -218,12 +218,12 @@ async function serialSignMessageHash(messageHash, height, cfg, log, DEVICE, arti
 /// prefix) is hashed once — messageHash = keccak256(pc.messageHex) — then
 /// the shared pipeline signs serialDigest(height, messageHash) with the
 /// window's key.
-export async function serialSignPersonal(pc, cfg, log, DEVICE, artifact, birthHeight,
+export async function serialSignPersonal(pc, cfg, log, DEVICE, artifact, deployHeight,
                                         validityWindow, buildProof = serialProof) {
   if (!pc?.messageHex) throw ({ code: -32602, message: "missing message param" });
   const messageHash = ethers.keccak256(ethers.getBytes("0x" + pc.messageHex));
   return await serialSignMessageHash(messageHash, pc.height, cfg, log, DEVICE, artifact,
-    birthHeight, validityWindow, buildProof);
+    deployHeight, validityWindow, buildProof);
 }
 
 /// serialDigestJS(height, message) — the height-bound digest a message key
@@ -232,7 +232,7 @@ export async function serialSignPersonal(pc, cfg, log, DEVICE, artifact, birthHe
 /// CHOOSING `height` — WHAT AN APP MUST GET RIGHT OR VERIFICATION FAILS:
 ///   1. THE WINDOW RULE: windowOf(blob.height) == windowOf(block.number).
 ///   2. THE CEILING RULE: blob.height <= block.number + maxHeightAhead.
-///   3. THE LOWER BOUND: height >= birthHeight (windowOf subtracts in uint64
+///   3. THE LOWER BOUND: height >= deployHeight (windowOf subtracts in uint64
 ///      on-chain: a smaller height REVERTS; windowOfJS truncates negatives
 ///      toward zero and will not catch it for you).
 ///   4. TYPES ARE PART OF THE DIGEST: height non-negative uint64; message
@@ -246,8 +246,8 @@ export function serialDigestJS(height, message) {
 }
 
 /// Schedule window for a height: uint64 truncation = BigInt division.
-export function windowOfJS(height, birthHeight, validityWindow) {
-  return (BigInt(height) - BigInt(birthHeight)) / BigInt(validityWindow);
+export function windowOfJS(height, deployHeight, validityWindow) {
+  return (BigInt(height) - BigInt(deployHeight)) / BigInt(validityWindow);
 }
 
 /// The user's policy message, verbatim.

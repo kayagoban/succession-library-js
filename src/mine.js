@@ -6,7 +6,7 @@ import { ethers, HDNodeWallet } from "ethers";
 import { DEFAULT_CHUNK, MESSAGE_LANE_ROOT } from "./config.js";
 import { deriveScheduleAddressesStream } from "./lanes.js";
 
-/// THE BIRTH MINE: mnemonic → schedule (root, width, peaks, addresses).
+/// THE DEPLOY MINE: mnemonic → schedule (root, width, peaks, addresses).
 /// Composes the lane derivation and the contract's own computeRoot driven
 /// off-chain via eth_call (buildScheduleArtifact, chunked per the CHUNK LAW).
 /// No merkle math lives here: the contract IS the reference.
@@ -157,7 +157,7 @@ export async function buildScheduleArtifact(
   {
     chunkSize = DEFAULT_CHUNK,
     laneRoot = MESSAGE_LANE_ROOT,
-    birthHeight = null, // set at deployment; prover's deploy block (chain-verifier field — spelled by Solidity, NOT renamed)
+    deployHeight = null, // set at deployment — the prover's anchor block
     optsTotal = null,   // the KNOWN denominator when derivedAddresses is a stream (an iterator has no length; the caller does — the BAR LAW: total is never fabricated from done)
     onProgress = null,
     abortSignal = null, // OPTIONAL AbortSignal — checked between chunks (the in-page kill)
@@ -211,7 +211,7 @@ export async function buildScheduleArtifact(
   return {
     version: 1,
     lane: laneRoot,
-    birthHeight,
+    deployHeight,
     root,
     width: Number(width),
     peaks: peaks.map((p) => p),

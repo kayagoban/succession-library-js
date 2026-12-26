@@ -4,7 +4,7 @@
 //
 // The lean shape: the artifact stores the DERIVATION, not the derived
 // list — { version, kind:"lean", lane, stemXpub, width, peaks[], root,
-// birthHeight }. Addresses and paths retire; address w = stemXpub →
+// deployHeight }. Addresses and paths retire; address w = stemXpub →
 // deriveChild(0) → deriveChild(w).
 //
 // Pins (L1–L8):
@@ -237,7 +237,7 @@ test("L6: the pipeline proves THROUGH the lean artifact (same blob the fat path 
   };
   const now = BIRTH_HEIGHT + 20; // window 5, open
   const height = now + 2;
-  const leanWithBirth = { ...leanBirth, birthHeight: BIRTH_HEIGHT };
+  const leanWithBirth = { ...leanBirth, deployHeight: BIRTH_HEIGHT };
   const shim = makeShimProvider({ blockNumber: now, maxAhead: 100, liveRoot: tree1.root });
 
   // ceiling first (real library fn against the shim)

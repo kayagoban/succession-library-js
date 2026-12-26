@@ -73,7 +73,7 @@ const FIXTURE_MNEMONIC = Mnemonic.fromEntropy("0x" + "11".repeat(16)).phrase;
 const fixtureAddresses = deriveScheduleAddressesFromMnemonic(FIXTURE_MNEMONIC, 8, MESSAGE_LANE_ROOT)
   .map((a) => a.address);
 
-const HEIGHT = 1020;        // window 5 at birth 1000, vw 4
+const HEIGHT = 1020;        // window 5 at deployment 1000, vw 4
 
 test("T1: the seam composes — serialDigestJS over an EIP-712 hash is the contract recipe", () => {
   const typedHash = TypedDataEncoder.hash(DOMAIN, TYPES, MESSAGE);
@@ -160,7 +160,7 @@ const leanTree = (() => {
 const LEAN_ARTIFACT = {
   version: 1, kind: "lean", lane: MESSAGE_LANE_ROOT,
   stemXpub: xpubForLane(LN, MESSAGE_LANE_ROOT), width: LEAN_W,
-  peaks: leanTree.peaks, root: leanTree.root, birthHeight: 1000,
+  peaks: leanTree.peaks, root: leanTree.root, deployHeight: 1000,
 };
 function leanShim(blockNumber, maxAhead) {
   const rootIface = new ethers.Interface(["function serialRoot() view returns (bytes32)"]);

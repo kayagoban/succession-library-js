@@ -12,7 +12,7 @@ import { numOfPeaks, peakBagging } from "mmr-js";
 // the DERIVATION, not the derived list.
 //
 // Stored fields (≈1 KB at ANY width):
-//   { version, kind:"lean", lane, stemXpub, width, peaks[], root, birthHeight }
+//   { version, kind:"lean", lane, stemXpub, width, peaks[], root, deployHeight }
 //
 // Retired fields: addresses[], paths[]. Address w = stemXpub →
 // deriveChild(0) → deriveChild(w) (~0.84 ms, verified bit-identical to
@@ -28,7 +28,7 @@ import { numOfPeaks, peakBagging } from "mmr-js";
 /// Build a lean artifact from the mine's outputs. `stemXpub` is the LANE STEM
 /// xpub (xpubForLane's output — the hardened stem; account 0 and leaves stay
 /// non-hardened children, the §V lane-shape law). `root`/`peaks`/`width` come
-/// from the fold; `birthHeight` is stamped at deployment.
+/// from the fold; `deployHeight` is stamped at deployment.
 export function makeLeanArtifact({ lane = MESSAGE_LANE_ROOT, stemXpub, width, peaks, root, subSummits = null }) {
   if (!stemXpub || typeof stemXpub !== "string" || !/^(xpub|tpub)/.test(stemXpub))
     throw new Error("makeLeanArtifact: stemXpub required (xpub…/tpub… string)");
@@ -57,7 +57,7 @@ export function makeLeanArtifact({ lane = MESSAGE_LANE_ROOT, stemXpub, width, pe
     width: Number(width),
     peaks: peaks.map(String),
     root: String(root),
-    birthHeight: null, // stamped at deployment (the receipt's block)
+    deployHeight: null, // stamped at deployment (the receipt's block)
   };
   if (subSummits) a.subSummits = subSummits.map((s) => ({ off: s.off, part: s.part, hash: String(s.hash) }));
   return a;
