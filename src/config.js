@@ -35,7 +35,3 @@ export const RELEASE_CONFIG = Object.freeze({
 export const VALIDITY_WINDOW_BLOCKS = RELEASE_CONFIG.VALIDITY_WINDOW_BLOCKS;
 export const MAX_HEIGHT_AHEAD_BLOCKS = RELEASE_CONFIG.MAX_HEIGHT_AHEAD_BLOCKS;
 export const STIPEND_WEI = RELEASE_CONFIG.STIPEND_WEI;
-
-// The courier: the wallet's ORDINARY Ethereum account (project ruling,
-// Dec 19: "the ethereum standard HDPath is paying for this transaction").
-export const COURIER_PATH = "44'/60'/0'/0/0";

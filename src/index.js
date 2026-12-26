@@ -12,13 +12,13 @@
 export {
   DEFAULT_CHUNK, MESSAGE_LANE_ROOT, RELEASE_CONFIG,
   VALIDITY_WINDOW_BLOCKS, MAX_HEIGHT_AHEAD_BLOCKS,
-  STIPEND_WEI, COURIER_PATH,
+  STIPEND_WEI,
 } from "./config.js";
 
 export {
   deriveScheduleAddresses, deriveScheduleAddressesFromMnemonic,
   deriveScheduleAddressesStream, deriveScheduleAddressesChunked,
-  xpubForLane, courierAddress,
+  xpubForLane,
   verifyParentNode, encodeXpub, makeFastNode,
 } from "./lanes.js";
 

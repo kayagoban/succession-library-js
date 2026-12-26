@@ -109,16 +109,12 @@ the values a Sepolia deployment inscribes:
   `isValidSerialSignature` rejects a height above `block.number +
   maxHeightAhead`. Passed to `createWallet`; read from the wallet at verify
   time.
-- `STIPEND_WEI` (0.03 ETH) — the amount paid to each successor when the crown
-  turns over. Passed to `createWallet` as `stipend`.
+- `STIPEND_WEI` (0.03 ETH) — the amount paid to each successor when the
+  signer seat turns over. Passed to `createWallet` as `stipend`.
 
 #### `DEFAULT_CHUNK`
 `6` — the default `chunkSize` for the fold. One append costs about 3.4M gas
 and six keys about 20M, so this fits in a transaction nearly everywhere.
-
-#### `COURIER_PATH`
-`"44'/60'/0'/0/0"` — the ordinary Ethereum account that pays for the
-deployment transaction.
 
 ### Lanes — derivation, `src/lanes.js`
 
@@ -145,10 +141,6 @@ The extended public key at the lane's stem: the key at the last hardened
 segment of the path. An xpub cannot derive hardened children, so the stem is
 where the export stops. Account 0 and the leaf index are non-hardened and can
 be derived from it.
-
-#### `courierAddress(mnemonic, path?)`
-The address of the account that pays for the deployment transaction, derived
-from the mnemonic rather than typed in.
 
 #### `verifyParentNode(node, deviceAdapter, leafCount?, log?)`
 Checks a derivation against the device before a full schedule is mined:
@@ -337,7 +329,9 @@ two that divides the span, leaving at least two leaves per worker.
 #### `underfundCheck(provider, wallet, spentWei?)`
 Checks whether the wallet has enough to pay what it owes. It reads the
 wallet's `stipend()` and `signer()`, estimates the signer's gas, and returns
-`{balance, stipend, gasHeadroom, after, needed, underfunded, crown}`. It
+`{balance, stipend, gasHeadroom, after, needed, underfunded, crown}`. *(The
+`crown` field name is legacy vocabulary, kept because the plugin consumes it;
+rename is an API change awaiting ruling.)* It
 returns the numbers only; displaying them is the caller's job. All values are
 read from the chain, and the function selects are computed from the
 signatures, never written out.

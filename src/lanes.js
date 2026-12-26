@@ -1,11 +1,11 @@
 // succession-library-js — the message-lane derivations (device, mnemonic,
-// streaming, chunked), the xpub forge, and the courier address.
+// streaming, chunked), and the xpub forge.
 // Extracted from PQSidecar plugin/src/succession_library.js (Dec 26 2026).
 
 import { HDNodeWallet, Mnemonic } from "ethers";
-import { MESSAGE_LANE_ROOT, COURIER_PATH } from "./config.js";
+import { MESSAGE_LANE_ROOT } from "./config.js";
 
-export { MESSAGE_LANE_ROOT, COURIER_PATH };
+export { MESSAGE_LANE_ROOT };
 
 /// Device-agnostic derivation. `device.getAddress(path) -> address` — the
 /// same contract mock-device and the Ledger adapter both speak.
@@ -100,16 +100,6 @@ export function xpubForLane(mnemonic, laneRoot = MESSAGE_LANE_ROOT) {
   const root = HDNodeWallet.fromSeed(Mnemonic.fromPhrase(mnemonic).computeSeed());
   return root.derivePath(stem).neuter().extendedKey;
 }
-
-/// The COURIER address for a mnemonic (Dec 20, funding-gate ruling): the
-/// canonical Ethereum HDPath (COURIER_PATH) account — the signer of the
-/// deployment tx and the source of its fees. Derived at runtime, never
-/// typed (transcription law).
-export function courierAddress(mnemonic, path = COURIER_PATH) {
-  const root = HDNodeWallet.fromSeed(Mnemonic.fromPhrase(mnemonic).computeSeed());
-  return root.derivePath(path).address;
-}
-
 
 // ---------------------------------------------------------------------------
 // The xpub forge's companions: the provenance gate and the fast node.
