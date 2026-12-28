@@ -286,6 +286,41 @@ Returns `{root, width, peaks, subSummits}`, the same values the oracle
 produces. Workers derive their own leaves, and only 32-byte summits are
 passed between workers.
 
+### Making the parallel genesis fast
+
+The fold is almost entirely leaf derivation: a 2,048-leaf part spends ~89% of
+its time in `deriveChild`, ~8% in the leaf hash and ~2% in the fold. So the
+tree shape is not where the speed is; the worker pool is. Three things
+dominated the measured wall-clock at 2²¹ leaves (2,097,152) in the browser:
+
+- **Keep the workers, do not respawn them per part.** Spawning a worker per
+  part costs the bundle load and module init every time — 1,024 spawns at 2²¹.
+  `foldCoordinator` spawns `cap` workers once, feeds them parts until the
+  queue is dry, and terminates them in a `finally`.
+- **Yield between parts.** The worker's `foldRange` is one synchronous
+  `buildPart` over the whole part: it does not return to its own message
+  loop until it is done, so a coordinator loop that only `await`s the answer
+  message never lets a worker drain its queue. The pool then runs its
+  workers close to one at a time. One `await new Promise(r => setTimeout(r, 0))`
+  after each completed part fixes it: measured over 64 parts at cap 16,
+  **387 ms per part without the yield, 119 ms with it** (5.3k → 17.3k
+  leaves/s). The coordinator now yields this way in both `foldCoordinator`
+  and `foldCoordinatorSMP`.
+- **Set `cap` to the machine.** The default is 8. On a 16-thread laptop, 16
+  workers was ~2× faster than 8 (2²¹: ~175 s at cap 16 in the plugin, ~236 s
+  for the earlier capped build). Pass `cap: navigator.hardwareConcurrency`
+  in a browser, or `os.cpus().length` in Node. The old MMR build shipped a
+  cap of 8 for renderer-memory safety (16 concurrent workers ≈ 1.9 GB); with
+  the vanilla library a part is a flat list of leaf hashes, so the per-worker
+  footprint is smaller and the cap is a throughput choice, not a memory wall.
+
+Measured on one 8-core/16-thread laptop at 2²¹ leaves in the browser, 1,024
+parts of 2,048: spawn-per-part with cap 8, ~390 s; held pool cap 16, ~175 s
+(with the yield); a plain `foldHashes` of the part roots after. The part
+size itself barely matters — 512 to 4,096 leaves all tie once the pool is
+saturated; pick the smallest that keeps every worker busy to the last ~5%
+of the run so the tail is short.
+
 #### `nodeWorkerSpawner(url)`
 The Node version of the spawner, for `foldCoordinator` and `parallelProof`:
 it wraps a `worker_threads` Worker in the same handle interface. It is only

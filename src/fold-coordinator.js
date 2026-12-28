@@ -86,6 +86,9 @@ export async function foldCoordinator(opts) {
       if (!answer.ok) throw new Error(`part ${job.partIndex} failed: ${answer.error}`);
       results[job.partIndex] = answer.root;
       onSummit?.(partSize);                 // the bridge sums LEAVES
+      // Yield before the next job: without this the worker's message loop
+      // never drains and the pool's workers run one at a time.
+      await new Promise((r) => setTimeout(r, 0));
     }
   };
 
@@ -159,6 +162,7 @@ export async function foldCoordinatorSMP(opts) {
       subRoots[i] = answer.root;
       onProgress?.(subSize, width);
       onSummit?.(subSize);
+      await new Promise((r) => setTimeout(r, 0));
     }
   };
 
