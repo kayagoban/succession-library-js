@@ -12,8 +12,7 @@
   },
   "dependencies": {
     "@openzeppelin/merkle-tree": "^1.0.8",
-    "ethers": "^6.18.0",
-    "mmr-js": "github:kayagoban/mmr-js"
+    "ethers": "^6.18.0"
   },
   "license": "(MIT OR CC0-1.0)"
 }

@@ -1,66 +1,70 @@
 // succession-library-js — the lean artifact: the schedule memory stores the
-// DERIVATION (stem xpub + peaks), not the derived list. Plus the parse /
+// DERIVATION (stem xpub + root), not the derived list. Plus the parse /
 // serialize helpers and the chain anchor.
-// Extracted from PQSidecar plugin/src/succession_library.js (Dec 26 2026).
-
-import { ethers, HDNodeWallet } from "ethers";
-import { MESSAGE_LANE_ROOT } from "./config.js";
-import { numOfPeaks, peakBagging } from "mmr-js";
-
+//
+// THE VANILLA TREE (the MMR is retired):
+//   leaf hash   = keccak256( keccak256( abi.encode(["address"], [addr]) ) )
+//   branch hash = keccak256( concat( sorted(a, b) ) )
+//   root        = the single top hash of the fixed-order level-by-level fold
+//
+// A schedule's width is a POWER OF TWO (ruling, Dec 28 2026): the tree is a
+// perfect tree over 2^n leaves, the fold is one fixed-order pass, and a
+// non-power-of-two width is refused — the caller picks 2^n keys, not n keys.
+//
+// There is NO width 0 (ruling 3): a wallet cannot be deployed without a
+// functioning serial root, so the first mine always carries a real leaf set.
+//
+// The blob's leaf index is 0-based (ruling 2): window ordinal w (1-based) is
+// leafIndex w-1.
+//
 // ============================================================================
 // VII. THE LEAN ARTIFACT (Dec 22, project ruling): the schedule memory stores
 // the DERIVATION, not the derived list.
 //
 // Stored fields (≈1 KB at ANY width):
-//   { version, kind:"lean", lane, stemXpub, width, peaks[], root, deployHeight }
+//   { version, kind:"lean", lane, stemXpub, width, root, deployHeight }
 //
-// Retired fields: addresses[], paths[]. Address w = stemXpub →
-// deriveChild(0) → deriveChild(w) (~0.84 ms, verified bit-identical to
-// mnemonic derivation over 2,000 leaves). Bought by measurement: the
-// materialized list at year width is ~138 MB — 13.8× chrome.storage.local's
-// 10 MB quota — the fat shape CANNOT persist at production width.
+// Retired fields: addresses[], paths[], peaks[].
+// Address w = stemXpub → deriveChild(0) → deriveChild(w) (~0.84 ms).
 //
-// Integrity does not weaken: the summit check stays, and
-// anchorArtifact(provider, walletAddress, lean) — peakBagging(width,peaks)
-// == live serialRoot() — ties the whole record to the chain at sign time.
+// Integrity does not weaken: anchorArtifact(provider, walletAddress, lean) —
+// lean.root == live serialRoot() — ties the whole record to the chain at
+// sign time.
 // ============================================================================
+
+import { ethers, HDNodeWallet } from "ethers";
+import { MESSAGE_LANE_ROOT } from "./config.js";
+import { leafHash as merkleLeafHash } from "./merkle/tree.js";
+
+/// Width invariant, enforced at the artifact door (ruling 1):
+/// a power of two, at least 1 (rule 3: no width 0).
+function assertWidth(width) {
+  if (!Number.isInteger(width) || width < 1)
+    throw new Error(`makeLeanArtifact: width must be a positive integer (got ${width})`);
+  if ((width & (width - 1)) !== 0)
+    throw new Error(`makeLeanArtifact: width ${width} is not a power of two — pick 2^n keys`);
+  return width;
+}
 
 /// Build a lean artifact from the mine's outputs. `stemXpub` is the LANE STEM
 /// xpub (xpubForLane's output — the hardened stem; account 0 and leaves stay
-/// non-hardened children, the §V lane-shape law). `root`/`peaks`/`width` come
-/// from the fold; `deployHeight` is stamped at deployment.
-export function makeLeanArtifact({ lane = MESSAGE_LANE_ROOT, stemXpub, width, peaks, root, subSummits = null }) {
+/// non-hardened children, the §V lane-shape law). `root`/`width` come from
+/// the fold; `deployHeight` is stamped at deployment.
+export function makeLeanArtifact({ lane = MESSAGE_LANE_ROOT, stemXpub, width, root }) {
   if (!stemXpub || typeof stemXpub !== "string" || !/^(xpub|tpub)/.test(stemXpub))
     throw new Error("makeLeanArtifact: stemXpub required (xpub…/tpub… string)");
-  if (!Number.isFinite(width) || width <= 0) throw new Error("makeLeanArtifact: positive width required");
-  if (!Array.isArray(peaks) || peaks.length !== Number(numOfPeaks(width)))
-    throw new Error(`makeLeanArtifact: peaks array (${peaks?.length}) does not match width ${width} (expected ${numOfPeaks(width)})`);
-  if (!root) throw new Error("makeLeanArtifact: root required");
-  // THE SUB-SUMMITS (Dec 24): optional; when present they are the mine's
-  // per-part summits — {off, part, hash} — and the sign path can read the
-  // sibling sub-summits instead of re-folding them. Validated below.
-  if (subSummits != null) {
-    if (!Array.isArray(subSummits) || subSummits.length === 0)
-      throw new Error("makeLeanArtifact: subSummits must be a non-empty array");
-    for (const s of subSummits) {
-      if (typeof s?.hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(s.hash))
-        throw new Error("makeLeanArtifact: subSummits[].hash must be a bytes32 hex string");
-      if (!Number.isInteger(s.off) || s.off < 0 || !Number.isInteger(s.part) || s.part < 1)
-        throw new Error("makeLeanArtifact: subSummits[].{off,part} must be non-negative integers");
-    }
-  }
-  const a = {
+  assertWidth(width);
+  if (!root || !/^0x[0-9a-fA-F]{64}$/.test(root))
+    throw new Error("makeLeanArtifact: root required (bytes32 hex)");
+  return {
     version: 1,
     kind: "lean",
     lane,
     stemXpub,
     width: Number(width),
-    peaks: peaks.map(String),
     root: String(root),
     deployHeight: null, // stamped at deployment (the receipt's block)
   };
-  if (subSummits) a.subSummits = subSummits.map((s) => ({ off: s.off, part: s.part, hash: String(s.hash) }));
-  return a;
 }
 
 /// The leaf at ordinal i (0-based window index) — derived, never read from
@@ -73,33 +77,32 @@ export function leanLeafAddress(lean, i) {
   return stem.deriveChild(0).deriveChild(i).address;
 }
 
-/// The schedule's leaf-data accessor — the LAZY getter partialMountain now
-/// accepts. Each call is one CKDpub step + the address recipe. Carries
-/// { width } so the lazy contract is self-describing.
-export function leanLeafDataAt(lean) {
+/// The schedule's leaf-HASH accessor for the vanilla tree — a function
+/// (ordinal 0-based) -> 32-byte leaf hash (the double keccak of the
+/// derived address). The slice cache takes leafAt over 0-based ordinals.
+/// Carries { width } so the lazy contract is self-describing.
+export function leanLeafHashAt(lean) {
   const stem = HDNodeWallet.fromExtendedKey(lean.stemXpub);
   const fam = stem.deriveChild(0);
   const leafAt = (i) => {
     if (!Number.isInteger(i) || i < 0 || i >= lean.width)
-      throw new Error(`leanLeafDataAt: index ${i} outside schedule (width ${lean.width})`);
-    return ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(["address"], [fam.deriveChild(i).address]));
+      throw new Error(`leanLeafHashAt: index ${i} outside schedule (width ${lean.width})`);
+    return merkleLeafHash(fam.deriveChild(i).address);
   };
   leafAt.width = lean.width;
   return leafAt;
 }
 
-/// Integrity anchor: the lean record's (width, peaks) must bag to the
-/// LIVE serialRoot on-chain. One eth_call + a handful of local hashes.
-/// Call BEFORE any proof work at sign time (cheap; fail fast).
+/// Integrity anchor: the lean record's root must equal the LIVE serialRoot
+/// on-chain. One eth_call. Call BEFORE any proof work at sign time.
 export async function anchorArtifact(provider, walletAddress, lean) {
   if (lean?.kind !== "lean") throw new Error("anchorArtifact: not a lean artifact (kind " + lean?.kind + ")");
   const iface = new ethers.Interface(["function serialRoot() view returns (bytes32)"]);
   const raw = await provider.call({ to: walletAddress, data: iface.encodeFunctionData("serialRoot", []) });
   const live = ethers.hexlify(ethers.zeroPadValue(raw, 32));
-  const bagged = peakBagging(lean.width, lean.peaks);
-  if (bagged !== live) {
+  if (String(lean.root).toLowerCase() !== live.toLowerCase()) {
     throw new Error(
-      `lean artifact not anchored: peakBagging(${lean.width}, peaks) = ${bagged} != live serialRoot ${live} — rebuild the artifact from the chain before signing`);
+      `lean artifact not anchored: root ${lean.root} != live serialRoot ${live} — rebuild the artifact from the chain before signing`);
   }
   return { live, width: lean.width };
 }

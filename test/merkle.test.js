@@ -31,8 +31,10 @@ import {
 } from "../src/merkle/slice.js";
 
 const abi = AbiCoder.defaultAbiCoder();
-const addrOf = (ordinal) => "0x" + ordinal.toString(16).padStart(40, "0");
-const leafAt = (ordinal) => leafHash(addrOf(ordinal));
+// addrOf(n): the address with value n (0x…01, 0x…02, …) — the pinned vectors.
+const addrOf = (n) => "0x" + n.toString(16).padStart(40, "0");
+// The slice leafAt is 0-based: leafIndex i -> address n = i+1 (leaf 0 = 0x…01).
+const leafAt = (i) => leafHash(addrOf(i + 1));
 
 const PART = 8;
 const WIDTH = 64; // 8 parts of 8
@@ -87,43 +89,43 @@ test("T5: a part's root equals the full tree's subtree node", () => {
   assert.equal(buildPart({ partIndex: 0, partSize: PART, leafAt }).root,
     computeRoot((o) => addrOf(o), PART)); // the 8-leaf block starting at ordinal 1
   // the whole-slice root built from parts equals the full root
-  const slice = buildSlice({ from: 1, to: WIDTH, partSize: PART, leafAt, width: WIDTH, root });
+  const slice = buildSlice({ from: 0, to: WIDTH - 1, partSize: PART, leafAt, width: WIDTH, root });
   assert.equal(slice.root, root);
 });
 
 test("T6: a slice path verifies against the stored root (the seal)", () => {
   const { root } = oracle(WIDTH);
-  const slice = buildSlice({ from: 1, to: WIDTH, partSize: PART, leafAt, width: WIDTH, root });
-  for (const ord of [1, 2, 7, PART, PART + 1, WIDTH]) {
+  const slice = buildSlice({ from: 0, to: WIDTH - 1, partSize: PART, leafAt, width: WIDTH, root });
+  for (const ord of [0, 1, 6, PART - 1, PART, WIDTH - 1]) {
     const p = verifySlicePath(slice, ord, root);
-    assert.equal(p.leafIndex, ord - 1);
+    assert.equal(p.leafIndex, ord);
   }
   assert.throws(() => verifySlicePath(slice, 1, "0x" + "00".repeat(32)), /lands on|not root/);
 });
 
 test("T7: pathInSlice siblings equal the OZ tree's proof, leaf for leaf", () => {
   const { root } = oracle(WIDTH);
-  const slice = buildSlice({ from: 1, to: WIDTH, partSize: PART, leafAt, width: WIDTH, root });
+  const slice = buildSlice({ from: 0, to: WIDTH - 1, partSize: PART, leafAt, width: WIDTH, root });
   const addresses = Array.from({ length: WIDTH }, (_, i) => addrOf(i + 1));
   const tree = StandardMerkleTree.of(addresses.map((a) => [a]), ["address"], { sortLeaves: false });
-  for (let ord = 1; ord <= WIDTH; ord++) {
-    assert.deepEqual(pathInSlice(slice, ord).siblings, tree.getProof(ord - 1), `ordinal ${ord}`);
+  for (let ord = 0; ord < WIDTH; ord++) {
+    assert.deepEqual(pathInSlice(slice, ord).siblings, tree.getProof(ord), `leafIndex ${ord}`);
   }
 });
 
 test("T8: a narrow slice throws on a sibling block it does not cover (the widen rule)", () => {
-  const slice = buildSlice({ from: 9, to: 24, partSize: PART, leafAt, width: WIDTH });
-  assert.throws(() => pathInSlice(slice, 9), /not covered by the slice|widen/);
-  assert.equal(covers(slice, 9), true);
-  assert.equal(covers(slice, 8), false);
+  const slice = buildSlice({ from: 8, to: 23, partSize: PART, leafAt, width: WIDTH });
+  assert.throws(() => pathInSlice(slice, 8), /not covered by the slice|widen/);
+  assert.equal(covers(slice, 8), true);
+  assert.equal(covers(slice, 7), false);
 });
 
 test("T9: rolling keeps shared parts by reference (leafAt call count = tail)", () => {
   let calls = 0;
   const counting = (ord) => { calls++; return leafAt(ord); };
-  const s1 = buildSlice({ from: 1, to: 16, partSize: PART, leafAt: counting, width: WIDTH }); // parts 0,1
+  const s1 = buildSlice({ from: 0, to: 15, partSize: PART, leafAt: counting, width: WIDTH }); // parts 0,1
   calls = 0;
-  const s2 = rollSlice(s1, { from: 9, to: 24, leafAt: counting }); // parts 1,2
+  const s2 = rollSlice(s1, { from: 8, to: 23, leafAt: counting }); // parts 1,2
   assert.equal(calls, PART, "only the one new tail part was built");
   assert.equal(s2.parts.get(1), s1.parts.get(1), "shared part kept by reference");
 });

@@ -6,8 +6,13 @@
 //
 // Sections: config (constants) · lanes (derivation) · mine (the computeRoot
 // oracle, the one-call xpub mine, the graft) · artifact (the lean record) ·
-// sign (serial message signing) · proof (MMR re-exports + the parallel
-// proof) · helpers (underfundCheck, estimateGasLimit).
+// sign (serial message signing) · proof (the vanilla tree + the slice) ·
+// helpers (underfundCheck, estimateGasLimit).
+//
+// THE VANILLA TREE (the MMR is retired): leafHash is the double-keccak of
+// the ABI-encoded address; nodeHash is the sorted pair; the root is the
+// single top hash of the fixed-order level fold; a schedule's width is a
+// power of two; the blob's leaf index is 0-based.
 
 export {
   DEFAULT_CHUNK, MESSAGE_LANE_ROOT, RELEASE_CONFIG,
@@ -23,11 +28,11 @@ export {
 } from "./lanes.js";
 
 export {
-  mineSchedule, mineFromXpub, buildScheduleArtifact, graftArtifact,
+  mineSchedule, mineFromXpub, buildScheduleArtifact,
 } from "./mine.js";
 
 export {
-  makeLeanArtifact, leanLeafAddress, leanLeafDataAt, anchorArtifact,
+  makeLeanArtifact, leanLeafAddress, leanLeafHashAt, anchorArtifact,
   parseArtifact, serializeArtifact,
 } from "./artifact.js";
 
@@ -37,15 +42,8 @@ export {
 } from "./sign.js";
 
 export {
-  heightAt, getChildren, isLeaf, getSize, getLeafIndex, numOfPeaks,
-  getPeakIndexes, hashLeaf, hashBranch, peakBagging, partialMountain,
-  climbUpFromLeaf, mountainHeight,
-  buildChunk, mergeState, decompose, pyramidFold,
-} from "mmr-js";
-
-export {
-  parallelProof, stitchSiblings, verifyStitched, clampFineSplit,
-  foldCoordinator, nodeWorkerSpawner,
+  parallelProof,
+  foldCoordinator, foldCoordinatorInThread, foldPartInThread, nodeWorkerSpawner,
 } from "./fold-coordinator.js";
 
 export { foldRange } from "./fold-range.js";
@@ -60,3 +58,5 @@ export {
 export {
   buildPart, buildSlice, pathInSlice, verifySlicePath, rollSlice, covers,
 } from "./merkle/slice.js";
+
+export { foldHashes, foldPartRoots, partSizeFor, partRanges } from "./merkle/fold.js";
