@@ -92,6 +92,76 @@ export async function foldCoordinator(opts) {
   return { root, width, partSize, partRoots: results };
 }
 
+/// The SMP genesis: the same tree, fanned at SUB-CHUNK granularity.
+///
+/// A part is split into aligned `subSize`-leaf sub-chunks (a sub-chunk is a
+/// subtree, so its root folds to the part root in fixed order). The pool
+/// therefore holds sub-chunks, not parts: a 2^21 schedule with partLeaves
+/// 2048 and subSize 1024 is 2048 sub-chunk jobs, so a small pool keeps
+/// every core busy on work that cannot finish sooner than a sub-chunk.
+///
+/// opts: { xpub, width, partLeaves?, subSize?, cap?, spawn?, workerUrl?,
+///         onSummit?, onProgress? }
+/// The worker protocol is the same for both granularities: in
+/// { id, xpub, startIdx, endIdx } out { root }. (The page-side bench worker
+/// speaks this shape.)
+export async function foldCoordinatorSMP(opts) {
+  const { xpub } = opts;
+  const width = Number(opts.width);
+  if (!Number.isFinite(width) || width < 1) throw new Error("foldCoordinatorSMP: width must be >= 1");
+  if (!xpub || typeof xpub !== "string") throw new Error("foldCoordinatorSMP: xpub required");
+  if ((width & (width - 1)) !== 0)
+    throw new Error(`foldCoordinatorSMP: width ${width} must be a power of two`);
+
+  const partSize = partSizeFor(width, opts.partLeaves ?? 2048);
+  const subSize = partSizeFor(partSize, opts.subSize ?? (partSize >> 1));
+  const parts = width / partSize;
+  const subsPerPart = partSize / subSize;
+  const jobsCount = width / subSize;
+  const cap = Math.max(1, Math.min(opts.cap ?? 8, jobsCount));
+  const onSummit = opts.onSummit ?? null;
+  const onProgress = opts.onProgress ?? null;
+
+  // every sub-chunk is an aligned block: subRoot[i] is the fold of leaves
+  // [i*subSize, (i+1)*subSize)
+  const subRoots = new Array(jobsCount);
+  let next = 0;
+  const runWave = async () => {
+    const wave = [];
+    while (wave.length < cap && next < jobsCount) {
+      const i = next++;
+      wave.push((async () => {
+        const w = await opts.spawn(opts.workerUrl);
+        const answer = await new Promise((resolve, reject) => {
+          w.onmessage = (ev) => {
+            const d = ev.data ?? ev;
+            if (d && d.progress) return;
+            resolve(d);
+          };
+          w.onerror = (e) => reject(new Error("chunk-worker error: " + (e.message || e)));
+          w.postMessage({ id: i, xpub, startIdx: i * subSize, endIdx: (i + 1) * subSize });
+        });
+        w.terminate?.();
+        if (!answer.ok) throw new Error(`sub-chunk ${i} failed: ${answer.error}`);
+        subRoots[i] = answer.root;
+        onProgress?.(subSize, width);
+        onSummit?.(subSize);
+      })());
+    }
+    await Promise.all(wave);
+  };
+  while (next < jobsCount) await runWave();
+  if (subRoots.some((r) => !r)) throw new Error("foldCoordinatorSMP: a sub-chunk never answered");
+
+  // fold the sub-roots into the part roots, then the part roots into the root
+  const partRoots = new Array(parts);
+  for (let p = 0; p < parts; p++) {
+    partRoots[p] = foldPartRoots(subRoots.slice(p * subsPerPart, (p + 1) * subsPerPart));
+  }
+  const root = foldPartRoots(partRoots);
+  return { root, width, partSize, subSize, partRoots, subRoots };
+}
+
 /// The in-thread fan (no workers): the same answer, used below threshold.
 export function foldCoordinatorInThread({ xpub, width, partLeaves = 2048 }) {
   const partSize = partSizeFor(width, partLeaves);

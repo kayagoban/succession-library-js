@@ -43,7 +43,7 @@ export {
 
 export {
   parallelProof,
-  foldCoordinator, foldCoordinatorInThread, foldPartInThread, nodeWorkerSpawner,
+  foldCoordinator, foldCoordinatorSMP, foldCoordinatorInThread, foldPartInThread, nodeWorkerSpawner,
 } from "./fold-coordinator.js";
 
 export { foldRange } from "./fold-range.js";

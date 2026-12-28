@@ -25,7 +25,7 @@ import {
   xpubForLane, deriveScheduleAddressesFromMnemonic,
   foldCoordinatorInThread, makeLeanArtifact, leanLeafHashAt, serialProof,
   serialSignPersonal, serialDigestJS, windowOfJS, anchorArtifact,
-  buildSlice, verifySlicePath,
+  buildSlice, verifySlicePath, merkleLeafHash, merkleNodeHash,
 } from "../src/index.js";
 import { verify as merkleVerify } from "../src/merkle/tree.js";
 
@@ -170,3 +170,36 @@ function makeShimProvider({ blockNumber, maxAhead, serialRoot }) {
     send: async () => { throw new Error("no RPC in the unit net"); },
   };
 }
+
+// ---- V7: the SMP genesis fan ----
+// A fake spawner runs the job in-thread: {id,xpub,startIdx,endIdx} -> {root}.
+// The SMP fan (sub-chunks) must give the same root as the part-level fan.
+const fakeSpawn = async () => {
+  let onmessage = null;
+  return {
+    postMessage: (job) => {
+      const fam = HDNodeWallet.fromExtendedKey(job.xpub).deriveChild(0);
+      let level = [];
+      for (let i = job.startIdx; i < job.endIdx; i++) level.push(merkleLeafHash(fam.deriveChild(i).address));
+      while (level.length > 1) {
+        const next = new Array(level.length / 2);
+        for (let i = 0; i < level.length; i += 2) next[i / 2] = merkleNodeHash(level[i], level[i + 1]);
+        level = next;
+      }
+      queueMicrotask(() => onmessage({ data: { id: job.id, ok: true, root: level[0] } }));
+    },
+    set onmessage(f) { onmessage = f; },
+    set onerror(f) {},
+    terminate: () => {},
+  };
+};
+
+test("V7: foldCoordinatorSMP gives the same root as the part fan", async () => {
+  const { foldCoordinatorSMP } = await import("../src/fold-coordinator.js");
+  const W = 32;
+  const part = foldCoordinatorInThread({ xpub: XPUB, width: W, partLeaves: 8 });
+  const smp = await foldCoordinatorSMP({ xpub: XPUB, width: W, partLeaves: 8, subSize: 4, cap: 4, spawn: fakeSpawn });
+  assert.equal(smp.root, part.root);
+  assert.equal(smp.subRoots.length, W / 4);
+  assert.equal(smp.partRoots.length, W / 8);
+});
