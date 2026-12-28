@@ -10,9 +10,9 @@
 // and browser Workers.
 
 import { HDNodeWallet } from "ethers";
-import { leafHash as merkleLeafHash } from "./merkle/tree.js";
-import { buildPart } from "./merkle/slice.js";
-import { foldPartRoots, partSizeFor, partRanges } from "./merkle/fold.js";
+import { merkle_leafHash as merkleLeafHash } from "./merkle/tree.js";
+import { merkle_buildPart } from "./merkle/slice.js";
+import { merkle_foldPartRoots, merkle_partSizeFor, merkle_partRanges } from "./merkle/fold.js";
 
 /// Node adapter for a worker script path.
 export function nodeWorkerSpawner(url) {
@@ -35,7 +35,7 @@ export function foldPartInThread({ xpub, partIndex, partSize }) {
   const stem = HDNodeWallet.fromExtendedKey(xpub);
   const fam = stem.deriveChild(0);
   const leafAt = (leafIndex) => merkleLeafHash(fam.deriveChild(leafIndex).address);
-  const part = buildPart({ partIndex, partSize, leafAt });
+  const part = merkle_buildPart({ partIndex, partSize, leafAt });
   return part.root;
 }
 
@@ -54,8 +54,8 @@ export async function foldCoordinator(opts) {
   if ((width & (width - 1)) !== 0)
     throw new Error(`foldCoordinator: width ${width} must be a power of two`);
 
-  const partSize = partSizeFor(width, opts.partLeaves ?? 2048);
-  const ranges = partRanges(width, partSize);
+  const partSize = merkle_partSizeFor(width, opts.partLeaves ?? 2048);
+  const ranges = merkle_partRanges(width, partSize);
   const cap = Math.max(1, Math.min(opts.cap ?? 8, ranges.length));
   const onSummit = opts.onSummit ?? null;
 
@@ -101,7 +101,7 @@ export async function foldCoordinator(opts) {
   }
   if (results.some((r) => !r)) throw new Error("foldCoordinator: a part never answered");
 
-  const root = foldPartRoots(results);
+  const root = merkle_foldPartRoots(results);
   return { root, width, partSize, partRoots: results };
 }
 
@@ -126,8 +126,8 @@ export async function foldCoordinatorSMP(opts) {
   if ((width & (width - 1)) !== 0)
     throw new Error(`foldCoordinatorSMP: width ${width} must be a power of two`);
 
-  const partSize = partSizeFor(width, opts.partLeaves ?? 2048);
-  const subSize = partSizeFor(partSize, opts.subSize ?? (partSize >> 1));
+  const partSize = merkle_partSizeFor(width, opts.partLeaves ?? 2048);
+  const subSize = merkle_partSizeFor(partSize, opts.subSize ?? (partSize >> 1));
   const parts = width / partSize;
   const subsPerPart = partSize / subSize;
   const jobsCount = width / subSize;
@@ -178,23 +178,23 @@ export async function foldCoordinatorSMP(opts) {
   // fold the sub-roots into the part roots, then the part roots into the root
   const partRoots = new Array(parts);
   for (let p = 0; p < parts; p++) {
-    partRoots[p] = foldPartRoots(subRoots.slice(p * subsPerPart, (p + 1) * subsPerPart));
+    partRoots[p] = merkle_foldPartRoots(subRoots.slice(p * subsPerPart, (p + 1) * subsPerPart));
   }
-  const root = foldPartRoots(partRoots);
+  const root = merkle_foldPartRoots(partRoots);
   return { root, width, partSize, subSize, partRoots, subRoots };
 }
 
 /// The in-thread fan (no workers): the same answer, used below threshold.
 export function foldCoordinatorInThread({ xpub, width, partLeaves = 2048 }) {
-  const partSize = partSizeFor(width, partLeaves);
-  const ranges = partRanges(width, partSize);
+  const partSize = merkle_partSizeFor(width, partLeaves);
+  const ranges = merkle_partRanges(width, partSize);
   const partRoots = ranges.map((r) => foldPartInThread({ xpub, partIndex: r.partIndex, partSize }));
-  return { root: foldPartRoots(partRoots), width, partSize, partRoots };
+  return { root: merkle_foldPartRoots(partRoots), width, partSize, partRoots };
 }
 
 /// THE PARALLEL PROOF: the slice path for a leafIndex, built from the same
 /// part fan-out. For the vanilla tree this is: build the slice's parts (in
-/// workers when a pool is given), then pathInSlice → siblings. The answer is
+/// workers when a pool is given), then merkle_pathInSlice → siblings. The answer is
 /// { leafIndex, siblings } — the same shape serialProof returns.
 ///
 /// opts: { spawn?, workerUrl?, xpub, width, leafIndex, partLeaves?, cap?,
@@ -212,8 +212,8 @@ export async function parallelProof(opts) {
 
   onStage?.("fold");
   // Build the slice (all parts; the widen rule needs them for the upper path).
-  const partSize = partSizeFor(width, opts.partLeaves ?? 2048);
-  const ranges = partRanges(width, partSize);
+  const partSize = merkle_partSizeFor(width, opts.partLeaves ?? 2048);
+  const ranges = merkle_partRanges(width, partSize);
   let parts;
   if (opts.spawn) {
     const cap = Math.max(1, Math.min(opts.cap ?? 8, ranges.length));
@@ -248,22 +248,29 @@ export async function parallelProof(opts) {
     onProgress?.(width, width);
   }
 
-  // The parts' roots become the slice's parts: build each part's grid so the
-  // local path can be read. (The roots are already in hand; buildPart
-  // re-derives the part grid — necessary because pathInSlice reads the grid.)
-  // The leaf hashes are derived only for the target part.
-  const { buildSlice, pathInSlice } = await import("./merkle/slice.js");
+  // THE THIN SLICE: merkle_pathInSlice needs only two things — the part
+  // roots for the upper path (blockRoot reads p.root alone), and ONE part
+  // grid for the local path of the target part (partPath reads node[h][j]).
+  // The fan-out already produced the roots; building every part's grid here
+  // would re-derive every leaf again on the main thread. So: roots-only
+  // parts for the rest of the tree, and one built grid for the target.
+  const { merkle_buildPart, merkle_pathInSlice } = await import("./merkle/slice.js");
   const { HDNodeWallet } = await import("ethers");
   const stem = HDNodeWallet.fromExtendedKey(xpub);
   const fam = stem.deriveChild(0);
   const leafAt = (i) => merkleLeafHash(fam.deriveChild(i).address);
-  const slice = buildSlice({ from: 0, to: width - 1, partSize, leafAt, width });
-  // Fill the part roots from the fan-out (slice.parts' roots must match).
+  const targetPart = Math.floor(leafIndex / partSize);
+  const partsMap = new Map();
   for (const r of ranges) {
-    const p = slice.parts.get(r.partIndex);
-    if (p) p.root = parts[r.partIndex];
+    if (r.partIndex === targetPart) {
+      partsMap.set(r.partIndex, merkle_buildPart({ partIndex: r.partIndex, partSize, leafAt }));
+    } else {
+      // roots-only stand-in: the upper path reads .root; no grid is built.
+      partsMap.set(r.partIndex, { partIndex: r.partIndex, partSize, node: null, root: parts[r.partIndex] });
+    }
   }
+  const slice = { from: 0, to: width - 1, partSize, width, parts: partsMap, root: opts.root ?? null, leafAt };
   onStage?.("path");
-  const p = pathInSlice(slice, leafIndex);
+  const p = merkle_pathInSlice(slice, leafIndex);
   return { leafIndex: p.leafIndex, siblings: p.siblings };
 }

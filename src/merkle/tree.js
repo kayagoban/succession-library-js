@@ -20,10 +20,10 @@
 //
 // TWO VALUES, DO NOT CONFUSE:
 //   the LEAF VALUE  — the address (20 bytes, hex string) — what treeOf takes;
-//   the LEAF HASH   — leafHash(address) = the double-keccak 32-byte hash.
+//   the LEAF HASH   — merkle_leafHash(address) = the double-keccak 32-byte hash.
 // OZ's StandardMerkleTree.of(values, ["address"]) takes the VALUE and hashes
 // it itself. Our callbacks (leafAt) return the VALUE (address) for the tree
-// builders, and leafHash(value) for the slice cache (which hashes nodes).
+// builders, and merkle_leafHash(value) for the slice cache (which hashes nodes).
 
 import { StandardMerkleTree } from "@openzeppelin/merkle-tree";
 import { keccak256, AbiCoder, concat } from "ethers";
@@ -33,13 +33,13 @@ const abi = AbiCoder.defaultAbiCoder();
 /// The leaf hash: keccak256(keccak256(abi.encode(["address"], [addr]))).
 /// Takes the address (string) and returns the 32-byte hex leaf hash.
 /// Same recipe as OZ standardLeafHash(["address"], [addr]).
-export function leafHash(address) {
+export function merkle_leafHash(address) {
   return keccak256(keccak256(abi.encode(["address"], [address])));
 }
 
 /// The branch hash: keccak256(concat(sorted(a, b))) by BigInt value.
 /// Same recipe as OZ standardNodeHash.
-export function nodeHash(a, b) {
+export function merkle_nodeHash(a, b) {
   const [x, y] = BigInt(a) < BigInt(b) ? [a, b] : [b, a];
   return keccak256(concat([x, y]));
 }
@@ -65,7 +65,7 @@ function treeOf(addresses) {
 }
 
 /// The root of a full schedule: leafAt(leafIndex) -> address, 0-based.
-export function computeRoot(leafAt, width) {
+export function merkle_computeRoot(leafAt, width) {
   const addresses = new Array(width);
   for (let i = 0; i < width; i++) addresses[i] = leafAt(i);
   return treeOf(addresses).root;
@@ -73,8 +73,8 @@ export function computeRoot(leafAt, width) {
 
 /// The OZ sibling proof for a leaf at leafIndex (0-based), against the given
 /// leaf values (a function or an array of addresses in schedule order).
-/// Returns the flat bottom-up sibling array MerkleProof.verify takes.
-export function proofAt(leafAt, width, leafIndex) {
+/// Returns the flat bottom-up sibling array MerkleProof.merkle_verify takes.
+export function merkle_proofAt(leafAt, width, leafIndex) {
   const addresses = new Array(width);
   for (let i = 0; i < width; i++) addresses[i] = leafAt(i);
   const tree = treeOf(addresses);
@@ -85,6 +85,6 @@ export function proofAt(leafAt, width, leafIndex) {
 
 /// Verify a proof against a root for the leaf value (an address).
 /// The leaf VALUE (address string) goes in; the OZ tuple shape stays here.
-export function verify(proof, root, address) {
+export function merkle_verify(proof, root, address) {
   return StandardMerkleTree.verify(root, ["address"], [address], proof);
 }

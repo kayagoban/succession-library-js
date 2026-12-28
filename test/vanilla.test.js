@@ -25,9 +25,9 @@ import {
   xpubForLane, deriveScheduleAddressesFromMnemonic,
   foldCoordinatorInThread, makeLeanArtifact, leanLeafHashAt, serialProof,
   serialSignPersonal, serialDigestJS, windowOfJS, anchorArtifact,
-  buildSlice, verifySlicePath, merkleLeafHash, merkleNodeHash,
+  merkle_buildSlice, merkle_verifySlicePath, merkleLeafHash, merkleNodeHash,
 } from "../src/index.js";
-import { verify as merkleVerify } from "../src/merkle/tree.js";
+import { merkle_verify as merkleVerify } from "../src/merkle/tree.js";
 
 const MNEMONIC = Mnemonic.fromEntropy("0x" + "11".repeat(16)).phrase;
 const XPUB = xpubForLane(MNEMONIC);
@@ -186,7 +186,7 @@ const fakeSpawn = async () => {
         for (let i = 0; i < level.length; i += 2) next[i / 2] = merkleNodeHash(level[i], level[i + 1]);
         level = next;
       }
-      queueMicrotask(() => onmessage({ data: { id: job.id, ok: true, root: level[0] } }));
+      queueMicrotask(() => { counting = true; onmessage({ data: { id: job.id, ok: true, root: level[0] } }); });
     },
     set onmessage(f) { onmessage = f; },
     set onerror(f) {},
@@ -202,4 +202,67 @@ test("V7: foldCoordinatorSMP gives the same root as the part fan", async () => {
   assert.equal(smp.root, part.root);
   assert.equal(smp.subRoots.length, W / 4);
   assert.equal(smp.partRoots.length, W / 8);
+});
+
+// ---- V8: the parallel proof (the thin slice) ----
+// The fan-out returns the part roots. The path needs the part roots (for the
+// upper path) and ONE part grid (the target part's local path). This test
+// asserts: (a) parallelProof's siblings equal serialProof's, bit for bit;
+// (b) parallelProof builds only the target part's grid on the main thread —
+// its leafAt count is one part, not the whole width (the thin slice).
+//
+// The fake spawner answers the PART protocol the coordinator posts:
+// {id, xpub, partIndex, partSize} -> {id, ok, root}.
+const partSpawn = async () => {
+  let onmessage = null;
+  return {
+    postMessage: (job) => {
+      counting = false;                       // a worker's derivations are not the main thread's
+      const fam = HDNodeWallet.fromExtendedKey(job.xpub).deriveChild(0);
+      const start = job.partIndex * job.partSize;
+      let level = [];
+      for (let i = start; i < start + job.partSize; i++) level.push(merkleLeafHash(fam.deriveChild(i).address));
+      while (level.length > 1) {
+        const next = new Array(level.length / 2);
+        for (let i = 0; i < level.length; i += 2) next[i / 2] = merkleNodeHash(level[i], level[i + 1]);
+        level = next;
+      }
+      queueMicrotask(() => { counting = true; onmessage({ data: { id: job.id, ok: true, root: level[0] } }); });
+    },
+    set onmessage(f) { onmessage = f; },
+    set onerror(f) {},
+    terminate: () => {},
+  };
+};
+
+// The spy counts deriveChild only while `counting` is on; the in-thread fake
+// spawner is excluded (it stands in for a worker, which would not touch the
+// main thread's counter).
+let counting = false;
+
+test("V8: parallelProof — same siblings as serialProof, and only the target part is built on the main thread", async () => {
+  const { parallelProof } = await import("../src/fold-coordinator.js");
+  const W = 32, PART = 8, leafIndex = 11;
+  const r = foldCoordinatorInThread({ xpub: XPUB, width: W, partLeaves: PART });
+  const lean = makeLeanArtifact({ stemXpub: XPUB, width: W, root: r.root });
+  const serial = serialProof(lean, leafIndex);
+  // Count the derivations the MAIN thread makes during parallelProof. The
+  // thin slice builds ONE part grid (PART leaves) + the target leaf; the old
+  // whole-slice build derived every leaf of the width again.
+  // fromExtendedKey returns an HDNodeVoidWallet — spy on ITS prototype.
+  const proto = Object.getPrototypeOf(HDNodeWallet.fromExtendedKey(XPUB));
+  const orig = proto.deriveChild;
+  let derived = 0;
+  proto.deriveChild = function (i) { if (counting) derived++; return orig.call(this, i); };
+  try {
+    counting = true;
+    const par = await parallelProof({ spawn: partSpawn, workerUrl: "x", xpub: XPUB, width: W, leafIndex, partLeaves: PART, cap: 4 });
+    counting = false;
+    assert.deepEqual(par.siblings, serial.siblings);
+    assert.equal(par.leafIndex, leafIndex);
+    assert.ok(derived <= PART + 2, `parallelProof derived ${derived} leaves on the main thread; expected <= ${PART + 2} (one part)`);
+  } finally {
+    counting = false;
+    proto.deriveChild = orig;
+  }
 });

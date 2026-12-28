@@ -7,8 +7,8 @@ import { MESSAGE_LANE_ROOT } from "./config.js";
 import { deriveScheduleAddressesFromMnemonic } from "./lanes.js";
 import { makeProvider } from "./helpers.js";
 import { leanLeafAddress, leanLeafHashAt, anchorArtifact } from "./artifact.js";
-import { buildSlice, pathInSlice, verifySlicePath } from "./merkle/slice.js";
-import { leafHash as merkleLeafHash } from "./merkle/tree.js";
+import { merkle_buildSlice, merkle_pathInSlice, merkle_verifySlicePath } from "./merkle/slice.js";
+import { merkle_leafHash as merkleLeafHash } from "./merkle/tree.js";
 import { parallelProof } from "./fold-coordinator.js";
 
 // ============================================================================
@@ -58,7 +58,7 @@ export async function serialSignTypedData(pc, cfg, log, DEVICE, artifact, deploy
 /// drop-in counterpart of parallelProof.
 ///
 /// Returns { leafIndex, siblings } — the flat bottom-up sibling array the
-/// contract's MerkleProof.verify takes, sealed against the artifact's root.
+/// contract's MerkleProof.merkle_verify takes, sealed against the artifact's root.
 export function serialProof(artifact, leafIndex, { log } = {}) {
   const isLean = artifact?.kind === "lean";
   const width = Number(artifact.width);
@@ -69,8 +69,8 @@ export function serialProof(artifact, leafIndex, { log } = {}) {
   // (the widen rule: upper siblings span the tree). partSize = the largest
   // power of two dividing the width, capped at 2048.
   const partSize = Math.min(width, 2048);
-  const slice = buildSlice({ from: 0, to: width - 1, partSize, leafAt, width, root: artifact.root });
-  const p = verifySlicePath(slice, leafIndex, artifact.root);
+  const slice = merkle_buildSlice({ from: 0, to: width - 1, partSize, leafAt, width, root: artifact.root });
+  const p = merkle_verifySlicePath(slice, leafIndex, artifact.root);
   log?.(`proof: leaf ${p.leafIndex}, ${p.siblings.length} siblings, sealed against root`);
   return { leafIndex: p.leafIndex, siblings: p.siblings };
 }

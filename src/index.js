@@ -51,12 +51,12 @@ export { foldRange } from "./fold-range.js";
 export { underfundCheck, estimateGasLimit } from "./helpers.js";
 
 export {
-  leafHash as merkleLeafHash, nodeHash as merkleNodeHash,
-  computeRoot as merkleRoot, proofAt as merkleProofAt, verify as merkleVerify,
+  merkle_leafHash as merkleLeafHash, merkle_nodeHash as merkleNodeHash,
+  merkle_computeRoot as merkleRoot, merkle_proofAt as merkleProofAt, merkle_verify as merkleVerify,
 } from "./merkle/tree.js";
 
 export {
-  buildPart, buildSlice, pathInSlice, verifySlicePath, rollSlice, covers,
+  merkle_buildPart, merkle_buildSlice, merkle_pathInSlice, merkle_verifySlicePath, merkle_rollSlice, merkle_covers,
 } from "./merkle/slice.js";
 
-export { foldHashes, foldPartRoots, partSizeFor, partRanges } from "./merkle/fold.js";
+export { merkle_foldHashes, merkle_foldPartRoots, merkle_partSizeFor, merkle_partRanges } from "./merkle/fold.js";

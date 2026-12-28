@@ -28,7 +28,7 @@
 
 import { ethers, HDNodeWallet } from "ethers";
 import { MESSAGE_LANE_ROOT } from "./config.js";
-import { leafHash as merkleLeafHash } from "./merkle/tree.js";
+import { merkle_leafHash as merkleLeafHash } from "./merkle/tree.js";
 
 /// Width invariant, enforced at the artifact door: a power of two, at least 1.
 function assertWidth(width) {

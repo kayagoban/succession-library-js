@@ -6,28 +6,28 @@
 // A leaf is named by its 0-based leafIndex — the same number OZ's getProof
 // uses and the same number the blob carries. Window w <-> leafIndex w.
 //
-//   part   — a power-of-two block of leaves, a perfect subtree. Part i covers
+//   part   — a power-of-two block of leaves, a perfect subtree. Part i merkle_covers
 //            leaves [i*partSize, (i+1)*partSize). Its local grid is a
 //            perfect binary tree: level h (h = 0 leaves) has partSize >> h
 //            nodes; the node at level h, index j (0-based, left-to-right) is
 //            node[h][j]. The subtree root is node[log2(partSize)][0].
 //   slice  — the cached parts for a leafIndex range [from, to] (0-based,
-//            inclusive) plus the one stored root that covers them. Derived
+//            inclusive) plus the one stored root that merkle_covers them. Derived
 //            data; never authoritative.
 //   path   — the sibling path from a leaf to the root: log2(width) siblings,
 //            bottom-up. Built from the slice's part grids and part roots.
-//   seal   — verify the path lands on the stored root (= the record's root).
+//   seal   — merkle_verify the path lands on the stored root (= the record's root).
 //
 // THE WIDEN RULE: a sibling block above the part level may span several
 // parts. If the slice does not hold those parts the path cannot be built
 // and this module throws. A caller asking for a path must ensure the slice
-// covers each sibling's span.
+// merkle_covers each sibling's span.
 //
 // The module knows nothing about xpubs or keys: the caller passes
 // leafAt(leafIndex) -> 32-byte leaf hash (the double-keccak leaf hash of
 // the derived address).
 
-import { nodeHash } from "./tree.js";
+import { merkle_nodeHash } from "./tree.js";
 
 const isPow2 = (n) => Number.isInteger(n) && n > 0 && (n & (n - 1)) === 0;
 
@@ -43,7 +43,7 @@ function partCount(width, partSize) {
 
 /// Build one part's tree. node[h] is the array of 2^(log2(partSize)-h) nodes
 /// at height h (h = 0 are the leaf hashes, h = log2(partSize) the part root).
-export function buildPart({ partIndex, partSize, leafAt }) {
+export function merkle_buildPart({ partIndex, partSize, leafAt }) {
   if (!Number.isInteger(partIndex) || partIndex < 0)
     throw new Error(`merkle: partIndex ${partIndex} must be a non-negative integer`);
   if (!isPow2(partSize))
@@ -57,7 +57,7 @@ export function buildPart({ partIndex, partSize, leafAt }) {
   for (let h = 1; h <= levels; h++) {
     const prev = node[h - 1];
     const cur = new Array(prev.length / 2);
-    for (let j = 0; j < cur.length; j++) cur[j] = nodeHash(prev[2 * j], prev[2 * j + 1]);
+    for (let j = 0; j < cur.length; j++) cur[j] = merkle_nodeHash(prev[2 * j], prev[2 * j + 1]);
     node[h] = cur;
   }
   return { partIndex, partSize, node, root: node[levels][0] };
@@ -66,7 +66,7 @@ export function buildPart({ partIndex, partSize, leafAt }) {
 /// Build a slice: the parts covering leafIndex range [from, to] (0-based,
 /// inclusive). Returns { from, to, partSize, width, parts, root, leafAt }.
 /// root is the stored root (the authority); it may be null (caller seals later).
-export function buildSlice({ from, to, partSize, leafAt, width, root }) {
+export function merkle_buildSlice({ from, to, partSize, leafAt, width, root }) {
   if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from)
     throw new Error(`merkle: bad slice range [${from}, ${to}]`);
   partCount(width, partSize);
@@ -75,7 +75,7 @@ export function buildSlice({ from, to, partSize, leafAt, width, root }) {
   const lastPart = Math.floor(to / partSize);
   const parts = new Map();
   for (let pi = firstPart; pi <= lastPart; pi++) {
-    parts.set(pi, buildPart({ partIndex: pi, partSize, leafAt }));
+    parts.set(pi, merkle_buildPart({ partIndex: pi, partSize, leafAt }));
   }
   return { from, to, partSize, width, parts, root: root ?? null, leafAt: leafAt ?? null };
 }
@@ -109,7 +109,7 @@ function blockRoot(slice, start, count) {
   }
   while (level.length > 1) {
     const next = new Array(level.length / 2);
-    for (let k = 0; k < level.length; k += 2) next[k / 2] = nodeHash(level[k], level[k + 1]);
+    for (let k = 0; k < level.length; k += 2) next[k / 2] = merkle_nodeHash(level[k], level[k + 1]);
     level = next;
   }
   return level[0];
@@ -141,30 +141,30 @@ function upperPath(slice, partIndex) {
 
 /// The full proof for a leafIndex: siblings bottom-up, all the way to root.
 /// Returns { leafIndex, leafDataHash, siblings, partIndex }.
-export function pathInSlice(slice, leafIndex) {
+export function merkle_pathInSlice(slice, leafIndex) {
   if (!Number.isInteger(leafIndex) || leafIndex < 0 || leafIndex >= slice.width)
     throw new Error(`merkle: leafIndex ${leafIndex} outside width ${slice.width}`);
   const pi = Math.floor(leafIndex / slice.partSize);
   const part = slice.parts.get(pi);
-  if (!part) throw new Error(`merkle: part ${pi} not in slice (covers ${slice.from}..${slice.to})`);
+  if (!part) throw new Error(`merkle: part ${pi} not in slice (merkle_covers ${slice.from}..${slice.to})`);
   const localIndex = leafIndex - pi * slice.partSize; // 0-based within part
   const siblings = partPath(part, localIndex).concat(upperPath(slice, pi));
   const leafDataHash = slice.leafAt ? slice.leafAt(leafIndex) : part.node[0][localIndex];
   return { leafIndex, partIndex: pi, leafDataHash, siblings };
 }
 
-/// Rebuild the root from a leaf hash and its siblings (the climb).
-export function climb(leafHashBytes, siblings) {
+/// Rebuild the root from a leaf hash and its siblings (the merkle_climb).
+export function merkle_climb(leafHashBytes, siblings) {
   let cur = leafHashBytes;
-  for (const s of siblings) cur = nodeHash(cur, s);
+  for (const s of siblings) cur = merkle_nodeHash(cur, s);
   return cur;
 }
 
-/// Verify a slice path against the stored root: climb with the siblings and
+/// Verify a slice path against the stored root: merkle_climb with the siblings and
 /// compare to the root. Throws on mismatch. (The seal.)
-export function verifySlicePath(slice, leafIndex, storedRoot) {
-  const p = pathInSlice(slice, leafIndex);
-  const up = climb(p.leafDataHash, p.siblings);
+export function merkle_verifySlicePath(slice, leafIndex, storedRoot) {
+  const p = merkle_pathInSlice(slice, leafIndex);
+  const up = merkle_climb(p.leafDataHash, p.siblings);
   if (up.toLowerCase() !== String(storedRoot).toLowerCase())
     throw new Error(`merkle: slice path for ${leafIndex} lands on ${up}, not root ${storedRoot}`);
   return p;
@@ -172,7 +172,7 @@ export function verifySlicePath(slice, leafIndex, storedRoot) {
 
 /// Roll the slice: keep the parts the new range still needs, build the tail.
 /// Parts present in both ranges are copied by reference (no re-build).
-export function rollSlice(slice, { from, to, leafAt, width, root }) {
+export function merkle_rollSlice(slice, { from, to, leafAt, width, root }) {
   if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from)
     throw new Error(`merkle: bad roll range [${from}, ${to}]`);
   const w = width ?? slice.width;
@@ -181,7 +181,7 @@ export function rollSlice(slice, { from, to, leafAt, width, root }) {
   const parts = new Map();
   for (let pi = firstPart; pi <= lastPart; pi++) {
     const kept = slice.parts.get(pi);
-    parts.set(pi, kept ? kept : buildPart({ partIndex: pi, partSize: slice.partSize, leafAt }));
+    parts.set(pi, kept ? kept : merkle_buildPart({ partIndex: pi, partSize: slice.partSize, leafAt }));
   }
   return {
     from, to, partSize: slice.partSize, width: w, parts,
@@ -191,7 +191,7 @@ export function rollSlice(slice, { from, to, leafAt, width, root }) {
 }
 
 /// Whether the slice holds the part a leafIndex falls in.
-export function covers(slice, leafIndex) {
+export function merkle_covers(slice, leafIndex) {
   const pi = Math.floor(leafIndex / slice.partSize);
   return slice.parts.has(pi);
 }

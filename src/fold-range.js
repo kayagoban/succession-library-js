@@ -13,8 +13,8 @@
 // folding their roots, not by hash paths).
 
 import { HDNodeWallet } from "ethers";
-import { leafHash as merkleLeafHash } from "./merkle/tree.js";
-import { buildPart, pathInSlice } from "./merkle/slice.js";
+import { merkle_leafHash as merkleLeafHash } from "./merkle/tree.js";
+import { merkle_buildPart, merkle_pathInSlice } from "./merkle/slice.js";
 
 export async function foldRange({ xpub, startIdx, endIdx, subSize = 1024, targetLeafIndex = null, onProgress = null }) {
   const start = Number(startIdx), end = Number(endIdx);
@@ -36,7 +36,7 @@ export async function foldRange({ xpub, startIdx, endIdx, subSize = 1024, target
   if (start % leafCount !== 0)
     throw new Error(`foldRange: range start ${start} is not aligned to its length ${leafCount}`);
   const partIndex = start / leafCount;
-  const part = buildPart({ partIndex, partSize: leafCount, leafAt });
+  const part = merkle_buildPart({ partIndex, partSize: leafCount, leafAt });
   onProgress?.(leafCount, leafCount);
 
   let localPath = null;
@@ -45,7 +45,7 @@ export async function foldRange({ xpub, startIdx, endIdx, subSize = 1024, target
       from: start, to: end - 1, partSize: leafCount, width: end, parts: new Map([[partIndex, part]]),
       root: null, leafAt,
     };
-    // pathInSlice works on absolute leafIndex; our partIndex is relative to
+    // merkle_pathInSlice works on absolute leafIndex; our partIndex is relative to
     // this start (start/leafCount), which is 0 for a range beginning the tree.
     // For a local path within this range we read the part grid directly.
     const localIndex = targetLeafIndex - start;

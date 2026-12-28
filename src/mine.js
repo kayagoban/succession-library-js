@@ -1,4 +1,4 @@
-// succession-library-js — schedule mining: the computeRoot oracle driving,
+// succession-library-js — schedule mining: the merkle_computeRoot oracle driving,
 // the one-call xpub mine, and the artifact build.
 //
 //   leaf hash   = keccak256( keccak256( abi.encode(["address"], [addr]) ) )
@@ -7,18 +7,18 @@
 //
 // A schedule's width is a power of two and its root is a single value. It is
 // mined whole; a longer schedule is re-mined and replaced, not extended.
-// The contract's computeRoot is called ONCE over the leaf set:
-//   computeRoot(bytes32[] leafHashes) pure returns (bytes32)
+// The contract's merkle_computeRoot is called ONCE over the leaf set:
+//   merkle_computeRoot(bytes32[] leafHashes) pure returns (bytes32)
 // The leaf hashes are the double-keccak hashes of the derived addresses.
 
 import { ethers } from "ethers";
 import { DEFAULT_CHUNK, MESSAGE_LANE_ROOT } from "./config.js";
 import { deriveScheduleAddressesStream } from "./lanes.js";
-import { leafHash as merkleLeafHash } from "./merkle/tree.js";
+import { merkle_leafHash as merkleLeafHash } from "./merkle/tree.js";
 
-/// The contract's single-shot fold signature (SerialRootBuilder.computeRoot).
+/// The contract's single-shot fold signature (SerialRootBuilder.merkle_computeRoot).
 const COMPUTE_ROOT_ABI = [
-  "function computeRoot(bytes32[] leafHashes) pure returns (bytes32)",
+  "function merkle_computeRoot(bytes32[] leafHashes) pure returns (bytes32)",
 ];
 
 /// Width invariant: a power of two, at least 1.
@@ -31,7 +31,7 @@ function assertWidth(width) {
 }
 
 /// THE DEPLOY MINE: mnemonic → schedule (root, width, addresses).
-/// Composes the lane derivation and the contract's own computeRoot driven
+/// Composes the lane derivation and the contract's own merkle_computeRoot driven
 /// off-chain via eth_call. No merkle math lives here: the contract IS the
 /// reference; the leaf recipe is merkle/tree.js.
 ///
@@ -102,7 +102,7 @@ async function* deriveXpubAddresses(xpub, count) {
   }
 }
 
-/// Build the schedule root by driving the contract's single-shot computeRoot
+/// Build the schedule root by driving the contract's single-shot merkle_computeRoot
 /// via eth_call. Mutates nothing on-chain. Returns the transport artifact
 /// (persist with serializeArtifact, or wrap it with makeLeanArtifact).
 ///
@@ -147,7 +147,7 @@ export async function buildScheduleArtifact(
   }
   const width = assertWidth(addresses.length);
   const leafHashes = addresses.map((a) => merkleLeafHash(a));
-  const root = await oracle.computeRoot(leafHashes, { gasLimit: 29_000_000 });
+  const root = await oracle.merkle_computeRoot(leafHashes, { gasLimit: 29_000_000 });
   onProgress?.({ done: width, total: width, ms: Date.now() - t0 });
 
   return {
