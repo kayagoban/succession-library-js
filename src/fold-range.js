@@ -1,12 +1,9 @@
-// fold-range.js — THE WORKER'S ENGINE: fold a leaf range [startIdx, endIdx)
-// into a part root (or a list of part roots), by deriving its own leaves
-// (derivation-in-worker: no leaf array ever crosses a message boundary).
+// fold-range.js — the worker's engine: fold a leaf range [startIdx, endIdx)
+// into a part root, deriving its own leaves (no leaf array crosses a
+// message boundary).
 //
-// THE VANILLA TREE (the MMR is retired): the width is 2^n (ruling 1), the
-// tree is perfect. A range that is a power-of-two leaf block IS a subtree;
-// its root is that block folded in fixed order. The old sub-chunk merge,
-// shift arithmetic and stitchSiblings are gone — there is nothing to
-// stitch: the block's own fold gives its root.
+// The width is 2^n, so the tree is perfect. A range that is a power-of-two
+// leaf block is a subtree; its root is that block folded in fixed order.
 //
 // foldRange({ xpub, startIdx, endIdx, subSize?, targetLeafIndex?, onProgress? })
 //   -> { startIdx, endIdx, partSize, root, leafCount, localPath? }

@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 // test/merkle.test.js — the vanilla Merkle tree (OZ dialect) and its slice cache.
 //
-// THE PINNED VECTORS: the same numbers the Dec 28 spike pinned against
-// @openzeppelin/merkle-tree and OZ's Solidity MerkleProof.sol.
+// THE PINNED VECTORS: numbers pinned against @openzeppelin/merkle-tree
+// and OZ's Solidity MerkleProof.sol.
 //   leaf 0 (0x…01) = 0xb5d9d894…7d22
 //   4-leaf root    = 0xdca6f975…29be
 //   8-leaf root    = 0x618dd8bf…62c8
 //   16-leaf root   = 0xd6265bd3…be69
 //   2048-leaf root = 0xb182cab0…1515
 //
-//   T1 — the dialect: leafHash / nodeHash match the OZ spike numbers.
+//   T1 — the dialect: leafHash / nodeHash match the OZ numbers.
 //   T2 — the OZ tree root matches the pinned roots (4, 8, 16, 2048).
 //   T3 — the OZ proof for leaf 0 verifies via StandardMerkleTree.verify.
 //   T4 — the sortLeaves trap: the default sorts leaves and DROPS the
@@ -45,7 +45,7 @@ function oracle(width) {
   return { addresses, root: computeRoot((i) => addrOf(i + 1), width) };
 }
 
-test("T1: the dialect — leafHash and nodeHash match the OZ spike numbers", () => {
+test("T1: the dialect — leafHash and nodeHash match the OZ numbers", () => {
   assert.equal(leafHash(addrOf(1)),
     "0xb5d9d894133a730aa651ef62d26b0ffa846233c74177a591a4a896adfda97d22");
   const a = "0x" + "11".repeat(32), b = "0x" + "22".repeat(32);

@@ -3,9 +3,8 @@
 // The tree layer is OZ (merkle/tree.js); the slice cache is ours: OZ has no
 // notion of a part, a slice, a partial path, or a roll.
 //
-// INDEXING (ruling 2): a leaf is named by its 0-based leafIndex — the same
-// number OZ's getProof uses and the same number the blob carries. Window
-// ordinal w (1-based, windowOf(height)) is leafIndex w-1.
+// A leaf is named by its 0-based leafIndex — the same number OZ's getProof
+// uses and the same number the blob carries. Window w <-> leafIndex w.
 //
 //   part   — a power-of-two block of leaves, a perfect subtree. Part i covers
 //            leaves [i*partSize, (i+1)*partSize). Its local grid is a
@@ -19,14 +18,14 @@
 //            bottom-up. Built from the slice's part grids and part roots.
 //   seal   — verify the path lands on the stored root (= the record's root).
 //
-// THE WIDEN RULE (a vanilla consequence): a sibling block above the part
-// level may span several parts. If the slice does not hold those parts the
-// path cannot be built and this module THROWS (it never guesses). A caller
-// who will ask for a path must ensure the slice covers each sibling's span.
+// THE WIDEN RULE: a sibling block above the part level may span several
+// parts. If the slice does not hold those parts the path cannot be built
+// and this module throws. A caller asking for a path must ensure the slice
+// covers each sibling's span.
 //
 // The module knows nothing about xpubs or keys: the caller passes
-// leafAt(leafIndex) -> 32-byte leaf hash (for the wallet: the DOUBLE-keccak
-// leaf hash of the derived address).
+// leafAt(leafIndex) -> 32-byte leaf hash (the double-keccak leaf hash of
+// the derived address).
 
 import { nodeHash } from "./tree.js";
 

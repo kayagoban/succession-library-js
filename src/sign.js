@@ -193,8 +193,7 @@ async function serialSignMessageHash(messageHash, height, cfg, log, DEVICE, arti
   // when the caller has a pool. One call, one job; the choice was the
   // caller's, not this function's.
   //
-  // The leaf is named by its 0-based leafIndex (ruling 2): window ordinal w
-  // (1-based) is leafIndex w-1.
+  // the leaf is named by its 0-based leafIndex: window w <-> leafIndex w
   const leafIndex = Number(window);
   emit("proof");
   const proof = await buildProof(artifact, leafIndex, {

@@ -5,14 +5,12 @@
 //
 //   V1 — the mine: foldCoordinatorInThread derives from the xpub and folds;
 //        its root equals the OZ StandardMerkleTree root (the authority).
-//   V2 — the artifact: makeLeanArtifact carries root/width (no peaks);
-//        non-power-of-two width is refused (ruling 1); width 0 is refused
-//        (ruling 3: a wallet cannot be deployed without a functioning root).
+//   V2 — the artifact: makeLeanArtifact carries root/width; a width that
+//        is not a power of two is refused; width 0 is refused.
 //   V3 — the proof: serialProof returns {leafIndex, siblings} sealed against
 //        the root; siblings equal the OZ tree's proof at the same leafIndex.
-//   V4 — the blob: leafIndex is 0-based (ruling 2), there are no peaks, and
-//        the ABI struct is the contract's order (uint64, address, bytes,
-//        uint256, uint256, bytes32[]).
+//   V4 — the blob: leafIndex is 0-based; the ABI struct is the contract's
+//        order (uint64, address, bytes, uint256, uint256, bytes32[]).
 //   V5 — the signing gate: anchor refuses a root that is not the live
 //        serialRoot; the pipeline signs only after the anchor passes.
 //   V6 — signature verifies: recover(digest) == the window's serialKey.

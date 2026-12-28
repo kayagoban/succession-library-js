@@ -1,18 +1,15 @@
 // succession-library-js — schedule mining: the computeRoot oracle driving,
 // the one-call xpub mine, and the artifact build.
 //
-// THE VANILLA TREE (the MMR is retired):
 //   leaf hash   = keccak256( keccak256( abi.encode(["address"], [addr]) ) )
 //   branch hash = keccak256( concat( sorted(a, b) ) )
 //   root        = the single top hash of the fixed-order level fold
 //
-// A schedule's width is a POWER OF TWO (ruling 1); its root is a single
-// value (no peaks). There is no incremental path (ruling 4): a schedule is
-// mined whole, and a longer schedule is re-mined and replaced, not extended.
-// So the contract's computeRoot is called ONCE over the leaf set:
+// A schedule's width is a power of two and its root is a single value. It is
+// mined whole; a longer schedule is re-mined and replaced, not extended.
+// The contract's computeRoot is called ONCE over the leaf set:
 //   computeRoot(bytes32[] leafHashes) pure returns (bytes32)
-// The leaf hashes are the double-keccak hashes of the derived addresses —
-// the recipe lives in merkle/tree.js, never re-decided here.
+// The leaf hashes are the double-keccak hashes of the derived addresses.
 
 import { ethers } from "ethers";
 import { DEFAULT_CHUNK, MESSAGE_LANE_ROOT } from "./config.js";
@@ -24,7 +21,7 @@ const COMPUTE_ROOT_ABI = [
   "function computeRoot(bytes32[] leafHashes) pure returns (bytes32)",
 ];
 
-/// Width invariant (ruling 1): a power of two, at least 1.
+/// Width invariant: a power of two, at least 1.
 function assertWidth(width) {
   if (!Number.isInteger(width) || width < 1)
     throw new Error(`mine: width must be a positive integer (got ${width})`);
@@ -129,9 +126,9 @@ export async function buildScheduleArtifact(
   const isIterator = typeof derivedAddresses[Symbol.asyncIterator] === "function";
   const total = isIterator ? (optsTotal ?? null) : derivedAddresses.length;
 
-  // Collect the addresses (the leaf set is the whole schedule — no
-  // incremental path, ruling 4). For a stream, the total is the caller's
-  // known count; the bar moves as the derive runs.
+  // Collect the addresses: the leaf set is the whole schedule. For a
+  // stream, the total is the caller's known count; the bar moves as the
+  // derive runs.
   const addresses = [];
   const push = (leaf) => {
     addresses.push(typeof leaf === "string" ? leaf : leaf.address);

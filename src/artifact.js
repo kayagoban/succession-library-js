@@ -2,29 +2,23 @@
 // DERIVATION (stem xpub + root), not the derived list. Plus the parse /
 // serialize helpers and the chain anchor.
 //
-// THE VANILLA TREE (the MMR is retired):
+// THE TREE:
 //   leaf hash   = keccak256( keccak256( abi.encode(["address"], [addr]) ) )
 //   branch hash = keccak256( concat( sorted(a, b) ) )
 //   root        = the single top hash of the fixed-order level-by-level fold
 //
-// A schedule's width is a POWER OF TWO (ruling, Dec 28 2026): the tree is a
-// perfect tree over 2^n leaves, the fold is one fixed-order pass, and a
-// non-power-of-two width is refused — the caller picks 2^n keys, not n keys.
-//
-// There is NO width 0 (ruling 3): a wallet cannot be deployed without a
-// functioning serial root, so the first mine always carries a real leaf set.
-//
-// The blob's leaf index is 0-based (ruling 2): window ordinal w (1-based) is
-// leafIndex w-1.
+// A schedule's width is a power of two; the fold is one fixed-order pass and
+// any other width is refused. A wallet cannot exist without a serial root,
+// so width 0 is refused too. The blob's leaf index is 0-based: window w <->
+// leafIndex w.
 //
 // ============================================================================
-// VII. THE LEAN ARTIFACT (Dec 22, project ruling): the schedule memory stores
-// the DERIVATION, not the derived list.
+// THE LEAN ARTIFACT: the schedule memory stores the DERIVATION, not the
+// derived list.
 //
 // Stored fields (≈1 KB at ANY width):
 //   { version, kind:"lean", lane, stemXpub, width, root, deployHeight }
 //
-// Retired fields: addresses[], paths[], peaks[].
 // Address w = stemXpub → deriveChild(0) → deriveChild(w) (~0.84 ms).
 //
 // Integrity does not weaken: anchorArtifact(provider, walletAddress, lean) —
@@ -36,8 +30,7 @@ import { ethers, HDNodeWallet } from "ethers";
 import { MESSAGE_LANE_ROOT } from "./config.js";
 import { leafHash as merkleLeafHash } from "./merkle/tree.js";
 
-/// Width invariant, enforced at the artifact door (ruling 1):
-/// a power of two, at least 1 (rule 3: no width 0).
+/// Width invariant, enforced at the artifact door: a power of two, at least 1.
 function assertWidth(width) {
   if (!Number.isInteger(width) || width < 1)
     throw new Error(`makeLeanArtifact: width must be a positive integer (got ${width})`);

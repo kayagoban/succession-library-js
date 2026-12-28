@@ -1,26 +1,20 @@
-// fold-coordinator.js — THE FAN-OUT: folds a schedule's width by parts in
-// workers, derivation-in-worker, and returns the root.
+// fold-coordinator.js — folds a schedule's width by parts in workers,
+// derivation-in-worker, and returns the root.
 //
-// THE VANILLA TREE (the MMR is retired): the width is 2^n (ruling 1), the
-// tree is perfect, and every aligned power-of-two block of leaves is a
-// subtree whose root is that block folded in fixed order. Parts tile the
-// width exactly; the root is the fixed-order fold of the part roots.
+// The width is 2^n, so the tree is perfect: every aligned power-of-two
+// block of leaves is a subtree whose root is that block folded in fixed
+// order. Parts tile the width exactly; the root is the fixed-order fold
+// of the part roots.
 //
-// The job the old coordinator did is unchanged in spirit — fan a big width
-// across workers, report progress in leaves, answer the root — but the
-// machinery it needed (binary expansion, the alignment law, the sub-summit
-// merge chain, peakBagging) is gone: a part is a subtree, no part can
-// "cross a mountain", and the merge is one fold of part roots.
-//
-// Runtime-neutral by construction: the spawner is injected, so the same
-// module drives Node worker_threads and browser Workers.
+// The spawner is injected, so the same module drives Node worker_threads
+// and browser Workers.
 
 import { HDNodeWallet } from "ethers";
 import { leafHash as merkleLeafHash } from "./merkle/tree.js";
 import { buildPart } from "./merkle/slice.js";
 import { foldPartRoots, partSizeFor, partRanges } from "./merkle/fold.js";
 
-/// Node adapter for a worker script path (mirrors the old shape).
+/// Node adapter for a worker script path.
 export function nodeWorkerSpawner(url) {
   return async () => {
     const { Worker } = await import("node:worker_threads");

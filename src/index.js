@@ -9,10 +9,10 @@
 // sign (serial message signing) · proof (the vanilla tree + the slice) ·
 // helpers (underfundCheck, estimateGasLimit).
 //
-// THE VANILLA TREE (the MMR is retired): leafHash is the double-keccak of
-// the ABI-encoded address; nodeHash is the sorted pair; the root is the
-// single top hash of the fixed-order level fold; a schedule's width is a
-// power of two; the blob's leaf index is 0-based.
+// THE TREE: leafHash is the double-keccak of the ABI-encoded address;
+// nodeHash is the sorted pair; the root is the single top hash of the
+// fixed-order level fold; a schedule's width is a power of two; the
+// blob's leaf index is 0-based.
 
 export {
   DEFAULT_CHUNK, MESSAGE_LANE_ROOT, RELEASE_CONFIG,

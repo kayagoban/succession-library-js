@@ -1,22 +1,12 @@
 // merkle/fold.js — the fold layer: the schedule's root, built from parts.
 //
-// THE JOB (what the old fold-coordinator/fold-range existed to do):
-//   given a stem xpub and a width (a power of two), fold the schedule's
-//   leaves into the root — in workers, derivation-in-worker (the memory
-//   law), answering one hash per part.
-//
-// THE VANILLA TREE MAKES THIS SIMPLE. The width is 2^n (ruling 1), so the
-// tree is perfect: every aligned power-of-two block of leaves is a subtree
-// whose root is just that block folded in fixed order. Parts tile the
-// width exactly; no part can cross a "mountain" (there are none); the root
-// is the fixed-order fold of the part roots.
+// The width is 2^n, so the tree is perfect: every aligned power-of-two
+// block of leaves is a subtree whose root is that block folded in fixed
+// order. Parts tile the width exactly; the root is the fixed-order fold
+// of the part roots.
 //
 //   buildPart(partIndex, partSize, leafAt)  — one part's grid (slice.js)
 //   foldPartRoots(partRoots)                — fold the part roots, fixed order
-//
-// The old alignment law, the sub-summit merge chain, peakBagging and the
-// sub-chunk shift arithmetic are all gone: none of them had a meaning once
-// the schedule is a perfect tree.
 
 import { nodeHash } from "./tree.js";
 
