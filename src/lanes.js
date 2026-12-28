@@ -1,6 +1,5 @@
 // succession-library-js — the message-lane derivations (device, mnemonic,
-// streaming, chunked), and the xpub forge.
-// Extracted from PQSidecar plugin/src/succession_library.js (Dec 26 2026).
+// streaming) and the xpub forge.
 
 import { HDNodeWallet, Mnemonic } from "ethers";
 import { MESSAGE_LANE_ROOT } from "./config.js";
@@ -8,9 +7,9 @@ import { MESSAGE_LANE_ROOT } from "./config.js";
 export { MESSAGE_LANE_ROOT };
 
 /// Device-agnostic derivation. `device.getAddress(path) -> address` — the
-/// same contract mock-device and the Ledger adapter both speak.
-/// (project ruling, Dec 15: the DEVICE ADAPTER is injected at every call
-/// site; the pipeline never imports WebUSB itself.)
+/// same contract mock-device and the Ledger adapter both speak. The device
+/// adapter is injected at every call site; the pipeline never imports
+/// WebUSB itself.
 export async function deriveScheduleAddresses(device, count, laneRoot = MESSAGE_LANE_ROOT) {
   const out = [];
   for (let i = 0; i < count; i++) {
@@ -33,19 +32,18 @@ export function deriveScheduleAddressesFromMnemonic(mnemonic, count, laneRoot = 
   return out;
 }
 
-/// CHUNKED, YIELDING derivation (Dec 19 — the CPU loop): a plain for-loop
-/// over 657,000 derivePath calls freezes the popup's only thread. This
-/// version derives in chunks and awaits a macrotask between them, so the UI
-/// paints, the progress bar moves, and the event loop breathes. Same
-/// addresses, same order — only the pacing.
+/// Chunked, yielding derivation: a plain for-loop over 657,000 derivePath
+/// calls freezes the popup's only thread. This version derives in chunks
+/// and awaits a macrotask between them, so the UI paints, the progress bar
+/// moves, and the event loop breathes. Same addresses, same order — only
+/// the pacing.
 export async function* deriveScheduleAddressesStream(
   mnemonic, count, { laneRoot = MESSAGE_LANE_ROOT, yieldEvery = 250, yieldFn = null, onProgress = null } = {}
 ) {
-  // THE STREAMING DERIVE (project order, Dec 19 — "why wait until we have
-  // all the addresses to start folding? we shouldn't"): same hoisted-parent
-  // walk as the chunked derive, but YIELDS each address as it is mined
-  // instead of materializing the full array first. The fold consumes leaves
-  // as they are produced — the two phases overlap, the barrier is gone.
+  // Streaming: same hoisted-parent walk as the chunked derive, but yields
+  // each address as it is mined instead of materializing the full array
+  // first. The fold consumes leaves as they are produced, so the two
+  // phases overlap.
   // (Path segments are COMPUTED from decimal — BOGEYS: `0x80000000|v`,
   // never transcribed hex; the trailing 0 segment is NOT hardened.)
   const root = HDNodeWallet.fromSeed(Mnemonic.fromPhrase(mnemonic).computeSeed());
@@ -71,8 +69,7 @@ export async function* deriveScheduleAddressesStream(
   onProgress?.({ phase: "derive", done: count, total: count });
 }
 
-// Backward shim: the chunked derive is now the stream collected. Same
-// signature, same output, same callers — no behavior change.
+// The stream, collected: same signature and output as the chunked derive.
 export async function deriveScheduleAddressesChunked(
   mnemonic, count, { laneRoot = MESSAGE_LANE_ROOT, chunkSize = 250, onProgress = null, yieldFn = null } = {}
 ) {
@@ -84,9 +81,9 @@ export async function deriveScheduleAddressesChunked(
 }
 
 // ---------------------------------------------------------------------------
-// V-c. THE XPUB FORGE — mnemonic → the lane's stem xpub (Dec 19). The xpub
-// AT THE LAST HARDENED SEGMENT of the lane; account 0 and the leaf index
-// stay non-hardened children (the §V lane-shape law).
+// The xpub forge — mnemonic -> the lane's stem xpub. The xpub is at the
+// LAST HARDENED SEGMENT of the lane; account 0 and the leaf index stay
+// non-hardened children.
 // ---------------------------------------------------------------------------
 export function xpubForLane(mnemonic, laneRoot = MESSAGE_LANE_ROOT) {
   const m = laneRoot.match(/^m\/(.+)\/$/);

@@ -1,19 +1,16 @@
 // succession-library-js — the release configuration and the protocol constants.
-// Extracted from PQSidecar plugin/src/succession_library.js (Dec 26 2026).
 //
-// EVERY constant here has a live reader inside this library. Banned (not
-// carried, colleague ruling Dec 26): SERIAL_SIGN_METHOD and
-// SERIAL_SIGN_TYPED_DATA_METHOD (orphans — no reader), and MESSAGE_LANE_STEM
-// (no in-scope reader; only the plugin's ledger lane uses it).
+// Every constant here has a live reader inside this library. Do not add
+// SERIAL_SIGN_METHOD, SERIAL_SIGN_TYPED_DATA_METHOD or MESSAGE_LANE_STEM:
+// they have no reader here.
 
 /// The measured fold-chunk law: one append ≈ 3.4M gas, DEFAULT_CHUNK = 6 keys
 /// ≈ 20M — safe nearly everywhere, no cap probe needed.
 export const DEFAULT_CHUNK = 6;
 
-/// THE message lane (blessed — project ruling, Dec 18 2026): the first SIX
-/// primes distinguish it from the crown/signer lane, whose hardened stem
-/// m/44'/60'/235711' (five primes) owns the money path. Message leaves live
-/// at m/44'/60'/23571113'/0/<index>.
+/// The message lane: the first SIX primes distinguish it from the
+/// crown/signer lane, whose stem m/44'/60'/235711' (five primes) owns the
+/// money path. Message leaves live at m/44'/60'/23571113'/0/<index>.
 export const MESSAGE_LANE_ROOT = "m/44'/60'/23571113'/0/";
 
 // ---------------------------------------------------------------------------

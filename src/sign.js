@@ -1,7 +1,6 @@
 // succession-library-js — the serial message signing pipeline: personal and
 // typed-data entry points, the shared height-bound pipeline, the digest and
 // window twins, the proof builders, and the ceiling guard.
-// Extracted from PQSidecar plugin/src/succession_library.js (Dec 26 2026).
 
 import { ethers, TypedDataEncoder } from "ethers";
 import { MESSAGE_LANE_ROOT } from "./config.js";
@@ -126,12 +125,11 @@ async function serialSignMessageHash(messageHash, height, cfg, log, DEVICE, arti
   const emit = (phase, done, total) => { try { progress({ phase, done, total }); } catch { /* a listener never breaks signing */ } };
   emit("anchor");
 
-  // THE LEAN GATE (Dec 22): the artifact may be FAT (addresses[] carried;
-  // the pre-lean shape, readable for migration) or LEAN (stemXpub carried;
-  // everything derived on demand). Both prove identically; the storage
-  // story differs. A lean artifact is ALSO chain-anchored here — its root
-  // must equal the live serialRoot — because without a stored list, the
-  // chain commitment is the artifact's only integrity witness.
+  // The artifact may be FAT (addresses[] carried) or LEAN (stemXpub
+  // carried; everything derived on demand). Both prove identically; the
+  // storage story differs. A lean artifact is also chain-anchored here —
+  // its root must equal the live serialRoot — because without a stored
+  // list, the chain commitment is the artifact's only integrity witness.
   const isLean = artifact?.kind === "lean";
   if (isLean) {
     if (!artifact?.stemXpub || !artifact?.root) throw ({ code: -32602, message: "lean artifact missing stemXpub/root (cannot prove window membership)" });

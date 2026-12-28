@@ -41,7 +41,7 @@ function assertWidth(width) {
 
 /// Build a lean artifact from the mine's outputs. `stemXpub` is the LANE STEM
 /// xpub (xpubForLane's output — the hardened stem; account 0 and leaves stay
-/// non-hardened children, the §V lane-shape law). `root`/`width` come from
+/// non-hardened children). `root`/`width` come from
 /// the fold; `deployHeight` is stamped at deployment.
 export function makeLeanArtifact({ lane = MESSAGE_LANE_ROOT, stemXpub, width, root }) {
   if (!stemXpub || typeof stemXpub !== "string" || !/^(xpub|tpub)/.test(stemXpub))
@@ -56,7 +56,7 @@ export function makeLeanArtifact({ lane = MESSAGE_LANE_ROOT, stemXpub, width, ro
     stemXpub,
     width: Number(width),
     root: String(root),
-    deployHeight: null, // stamped at deployment (the receipt's block)
+    deployHeight: null, // stamped at deployment
   };
 }
 
