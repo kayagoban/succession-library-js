@@ -42,7 +42,7 @@ const WIDTH = 64; // 8 parts of 8
 function oracle(width) {
   const addresses = [];
   for (let i = 1; i <= width; i++) addresses.push(addrOf(i));
-  return { addresses, root: computeRoot((o) => addrOf(o), width) };
+  return { addresses, root: computeRoot((i) => addrOf(i + 1), width) };
 }
 
 test("T1: the dialect — leafHash and nodeHash match the OZ spike numbers", () => {
@@ -53,19 +53,19 @@ test("T1: the dialect — leafHash and nodeHash match the OZ spike numbers", () 
 });
 
 test("T2: the OZ tree roots match the pinned vectors", () => {
-  assert.equal(computeRoot((o) => addrOf(o), 4),
+  assert.equal(computeRoot((i) => addrOf(i + 1), 4),
     "0xdca6f975b6d7a3d3b98d819fb95b2fc8992b72c224f1cca759fa3370957e29be");
-  assert.equal(computeRoot((o) => addrOf(o), 8),
+  assert.equal(computeRoot((i) => addrOf(i + 1), 8),
     "0x618dd8bf0203e08a9406a8b8ce08937f7ddbfd2ed13230b1e3ea2b3d63d462c8");
-  assert.equal(computeRoot((o) => addrOf(o), 16),
+  assert.equal(computeRoot((i) => addrOf(i + 1), 16),
     "0xd6265bd38e38186a74cb764915048f921b645c387923f5503103bc5a13a61e69");
-  assert.equal(computeRoot((o) => addrOf(o), 2048),
+  assert.equal(computeRoot((i) => addrOf(i + 1), 2048),
     "0xb182cab0419d27daa0d543d1e6b1e390e9aaa9e5bb61ccf24a595741b5f11515");
 });
 
 test("T3: the OZ proof for leaf 0 verifies via StandardMerkleTree.verify", () => {
   const { root } = oracle(8);
-  const proof = proofAt((o) => addrOf(o), 8, 1);
+  const proof = proofAt((i) => addrOf(i + 1), 8, 0);
   assert.deepEqual(proof, [
     "0x1ab0c6948a275349ae45a06aad66a8bd65ac18074615d53676c09b67809099e0",
     "0x4ade9dd0b7697e91d2ea0b16f6c27805fc07b11e169a931b0d5457ccb32eb77c",
@@ -81,13 +81,13 @@ test("T4: the sortLeaves trap — the default sorts leaves and drops the schedul
   const sortedOff = StandardMerkleTree.of(addresses.map((a) => [a]), ["address"], { sortLeaves: false }).root;
   assert.notEqual(sortedDefault, sortedOff); // the default silently reorders the leaves
   assert.equal(sortedOff, "0xdca6f975b6d7a3d3b98d819fb95b2fc8992b72c224f1cca759fa3370957e29be");
-  assert.equal(computeRoot((o) => addrOf(o), 4), sortedOff); // our wrapper = schedule order
+  assert.equal(computeRoot((i) => addrOf(i + 1), 4), sortedOff); // our wrapper = schedule order
 });
 
 test("T5: a part's root equals the full tree's subtree node", () => {
   const { root } = oracle(WIDTH);
   assert.equal(buildPart({ partIndex: 0, partSize: PART, leafAt }).root,
-    computeRoot((o) => addrOf(o), PART)); // the 8-leaf block starting at ordinal 1
+    computeRoot((i) => addrOf(i + 1), PART)); // the 8-leaf block starting at ordinal 1
   // the whole-slice root built from parts equals the full root
   const slice = buildSlice({ from: 0, to: WIDTH - 1, partSize: PART, leafAt, width: WIDTH, root });
   assert.equal(slice.root, root);

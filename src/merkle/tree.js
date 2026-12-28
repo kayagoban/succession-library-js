@@ -64,24 +64,23 @@ function treeOf(addresses) {
   );
 }
 
-/// The root of a full schedule: leafAt(ordinal) -> address, ordinals 1..width.
+/// The root of a full schedule: leafAt(leafIndex) -> address, 0-based.
 export function computeRoot(leafAt, width) {
   const addresses = new Array(width);
-  for (let i = 0; i < width; i++) addresses[i] = leafAt(i + 1);
+  for (let i = 0; i < width; i++) addresses[i] = leafAt(i);
   return treeOf(addresses).root;
 }
 
-/// The OZ sibling proof for a leaf at ordinal (1-based), against the given
+/// The OZ sibling proof for a leaf at leafIndex (0-based), against the given
 /// leaf values (a function or an array of addresses in schedule order).
 /// Returns the flat bottom-up sibling array MerkleProof.verify takes.
-export function proofAt(leafAt, width, ordinal) {
+export function proofAt(leafAt, width, leafIndex) {
   const addresses = new Array(width);
-  for (let i = 0; i < width; i++) addresses[i] = leafAt(i + 1);
+  for (let i = 0; i < width; i++) addresses[i] = leafAt(i);
   const tree = treeOf(addresses);
-  const index = ordinal - 1;
-  if (!Number.isInteger(index) || index < 0 || index >= width)
-    throw new Error(`merkle: ordinal ${ordinal} outside width ${width}`);
-  return tree.getProof(index);
+  if (!Number.isInteger(leafIndex) || leafIndex < 0 || leafIndex >= width)
+    throw new Error(`merkle: leafIndex ${leafIndex} outside width ${width}`);
+  return tree.getProof(leafIndex);
 }
 
 /// Verify a proof against a root for the leaf value (an address).
