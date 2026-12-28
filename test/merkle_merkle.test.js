@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// test/merkle.test.js — the vanilla Merkle tree (OZ dialect) and its slice cache.
+// test/merkle_merkle.test.js — the vanilla Merkle tree (OZ dialect) and its slice cache.
 //
 // THE PINNED VECTORS: numbers pinned against @openzeppelin/merkle-tree
 // and OZ's Solidity MerkleProof.sol.
@@ -128,4 +128,51 @@ test("T9: rolling keeps shared parts by reference (leafAt call count = tail)", (
   const s2 = merkle_rollSlice(s1, { from: 8, to: 23, leafAt: counting }); // parts 1,2
   assert.equal(calls, PART, "only the one new tail part was built");
   assert.equal(s2.parts.get(1), s1.parts.get(1), "shared part kept by reference");
+});
+
+// ---- parity with the mmr-js cache suite (C4, C6, C8, C10, C11 / M6-M11) ----
+
+test("T10: a rolled slice produces the same paths as a fresh slice (M6/C4)", () => {
+  // The widen rule: a full path needs every part, so the roll ranges span the
+  // whole width and the paths are compared at every leaf.
+  const s1 = merkle_buildSlice({ from: 0, to: WIDTH - 1, partSize: PART, leafAt, width: WIDTH });
+  const s2 = merkle_rollSlice(s1, { from: 0, to: WIDTH - 1, leafAt });
+  const fresh = merkle_buildSlice({ from: 0, to: WIDTH - 1, partSize: PART, leafAt, width: WIDTH });
+  for (let i = 0; i < WIDTH; i++) {
+    assert.deepEqual(merkle_pathInSlice(s2, i), merkle_pathInSlice(fresh, i), `leafIndex ${i}`);
+  }
+});
+
+test("T11: a mid-part range still answers for the whole part it covers (C6/M8)", () => {
+  const slice = merkle_buildSlice({ from: 10, to: 12, partSize: PART, leafAt, width: WIDTH });
+  // leaf 10 is in part 1 (leaves 8..15); the whole part is present
+  assert.equal(merkle_covers(slice, 8), true);
+  assert.equal(merkle_covers(slice, 15), true);
+  assert.equal(merkle_covers(slice, 16), false);
+  assert.equal(merkle_covers(slice, 7), false);
+});
+
+test("T12: a stale slice fails the seal loudly (C8/M10)", () => {
+  const { root } = oracle(WIDTH);
+  const slice = merkle_buildSlice({ from: 0, to: 7, partSize: PART, leafAt, width: WIDTH });
+  // leaf 8 is not in the slice (part 1 missing)
+  assert.throws(() => merkle_pathInSlice(slice, 8), /not in slice/);
+  assert.throws(() => merkle_verifySlicePath(slice, 8, root), /not in slice/);
+  assert.equal(merkle_covers(slice, 8), false);
+});
+
+test("T13: partSize/width sanity — a non-power-of-two or non-dividing partSize throws (C10/M11)", () => {
+  assert.throws(() => merkle_buildSlice({ from: 0, to: 7, partSize: 6, leafAt, width: WIDTH }), /power of two/);
+  assert.throws(() => merkle_buildSlice({ from: 0, to: 7, partSize: 7, leafAt, width: WIDTH }), /power of two/);
+  assert.throws(() => merkle_buildSlice({ from: 0, to: 7, partSize: 32, leafAt, width: 48 }), /power of two/);
+  assert.throws(() => merkle_buildSlice({ from: 0, to: 64, partSize: PART, leafAt, width: WIDTH }), /outside width/);
+  assert.throws(() => merkle_buildSlice({ from: 8, to: 4, partSize: PART, leafAt, width: WIDTH }), /bad slice range/);
+});
+
+test("T14: a narrow slice throws on a sibling block it does not cover (the widen rule) — already T8, pinned against the exact part boundary", () => {
+  // a slice covering parts 0..1 (leafIndex 0..15) cannot answer for leaf 8
+  // because its sibling block above the part level spans parts 2..3
+  const s = merkle_buildSlice({ from: 0, to: 15, partSize: PART, leafAt, width: WIDTH });
+  assert.throws(() => merkle_pathInSlice(s, 8), /not covered by the slice|widen/);
+  assert.equal(merkle_covers(s, 8), true); // the leaf's own part is there; the block above is not
 });

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// test/vanilla.test.js — the intent tests for the vanilla tree.
+// test/merkle_vanilla.test.js — the intent tests for the vanilla tree.
 //
 // THE JOB (kept in sight): root + artifact → optional cache → proof → sign.
 //
