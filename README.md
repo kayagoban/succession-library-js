@@ -3,27 +3,26 @@
 JavaScript implementation of the Succession message-signing protocol.
 
 A wallet derives a long list of one-time keys from a single extended key,
-folds their addresses into a Merkle Mountain Range and commits the root
-on-chain. Each address is used for one window of blocks and then retired, so
-a key that leaks is worthless once its window has passed. To sign a message
-the wallet proves that the current window's key is in the tree and signs a
-height-bound digest with it; a verifier checks the inclusion proof against the
-committed root and recovers the signer from the digest. The signer never
-handles the whole list of keys.
+folds their addresses into a Merkle tree and commits the root on-chain. Each
+address is used for one window of blocks and then retired, so a key that leaks
+is worthless once its window has passed. To sign a message the wallet proves
+that the current window's key is in the tree and signs a height-bound digest
+with it; a verifier checks the inclusion proof against the committed root and
+recovers the signer from the digest. The signer never handles the whole list
+of keys.
 
 The library contains the derivation of the key list, the fold (sequentially,
 or spread over worker threads), the compact artifact that stores a schedule,
 and the signing pipeline that produces the blob a verifier checks.
 
-`npm test` runs 66 tests in 9 files: derivation, folding, the artifact format,
-the signing pipeline, the parallel proof against the serial one, and the
-digest and window arithmetic against the contract's own values.
+`npm test` runs the vanilla test suite in `test/`: the merkle tree and the
+slice cache (`merkle.test.js`) and the signing path (`vanilla.test.js`).
 
 ## Install and test
 
 ```bash
-npm install    # depends on ethers (^6) and mmr-js, the MMR implementation
-npm test       # 66 tests
+npm install    # depends on ethers (^6) and @openzeppelin/merkle-tree
+npm test
 ```
 
 Install it directly from GitHub:
@@ -38,11 +37,12 @@ import { mineFromXpub, makeLeanArtifact, serialSignPersonal } from "succession-l
 
 ## Credits and provenance
 
-The Merkle Mountain Range construction is
-[wanseob/solidity-mmr](https://github.com/wanseob/solidity-mmr) (MIT,
-© 2019 Wanseob Lim), in the JavaScript port published as
-[mmr-js](https://github.com/kayagoban/mmr-js). This library depends on that
-package and re-exports its functions; it does not copy them.
+The Merkle tree is the standard OpenZeppelin construction, in the audited
+JavaScript package [@openzeppelin/merkle-tree](https://www.npmjs.com/package/@openzeppelin/merkle-tree)
+(MIT). A leaf is `keccak256(keccak256(abi.encode(address)))` and a branch is
+`keccak256(concat(sorted(a, b)))` — the OZ standard hashes. Our thin wrapper
+pins the one option that matters: leaves are folded in schedule order
+(`sortLeaves` is never true).
 
 The Succession protocol itself — the key list, the schedule fold, the
 compact artifact, the height-bound signature — is specified by the contracts
@@ -50,8 +50,8 @@ this library is verified against (SerialSigner.sol and the
 SerialRootBuilder's `computeRoot`), and by the tests in `test/`.
 
 Licences: the code added here is in the public domain (CC0, `LICENSE`); the
-`mmr-js` functions it re-exports remain under that port's MIT licence
-(`LICENSE-MMR`). `package.json` declares `(MIT OR CC0-1.0)`.
+dependency `@openzeppelin/merkle-tree` is MIT. `package.json` declares
+`(MIT OR CC0-1.0)`.
 
 ## How the protocol works
 
@@ -60,27 +60,29 @@ Licences: the code added here is in the public domain (CC0, `LICENSE`); the
    child, so an xpub taken at the stem derives every leaf without the secret.
    `MESSAGE_LANE_ROOT` is this path. The code calls this list of keys a
    "lane".
-2. **The schedule.** Leaves 0…width-1 form one Merkle Mountain Range: leaf
-   *i*'s data is `keccak256(abi.encode(address_i))`, folded as `mmr-js`
-   folds it. The root is `peakBagging(width, peaks)`.
+2. **The schedule.** Leaves 0…width-1 form one perfect binary Merkle tree:
+   the leaf hash is `keccak256(keccak256(abi.encode(address_i)))` (the OZ
+   standard leaf hash), and each branch is `keccak256(concat(sorted(a, b)))`.
+   The width is a power of two, and the root is the single top hash of the
+   fixed-order fold.
 3. **The window.** Block height *h* belongs to window
    `(h − birthHeight) / validityWindow`, a zero-based index into the key list.
    The key for that window is the leaf at that position.
 4. **The signature.** The signer signs `serialDigest(height, message)` —
    `keccak256(abi.encode("SerialSigner", uint64 height, bytes32 message))` —
    with the window's key. The result is a blob of
-   `(height, serialKey, signature, leafNode, width, siblings, peaks)`,
-   ABI-encoded in that order. The inclusion proof ties `serialKey` to the
-   committed root, and `leafNode` is the leaf's 1-based position.
+   `(height, serialKey, signature, leafIndex, width, siblings)`, ABI-encoded
+   in that order. The inclusion proof ties `serialKey` to the committed
+   root, and `leafIndex` is the leaf's 0-based index in the schedule.
 5. **The checks on `height`.** A signing request is refused unless
    `height ≥ birthHeight`, unless `height ≤ block.number + maxHeightAhead`
    (the ceiling policy), and unless the height falls in the window that is
    open now. The contract enforces the same three checks.
 
 Two things must match the Solidity byte for byte: `serialDigest` (including
-the `"SerialSigner"` identifier) and `peakBagging`.
+the `"SerialSigner"` identifier) and the leaf and branch hashes.
 
-## API (62 names)
+## API (55 names)
 
 Each entry gives the function's role and how it is used. The module name in
 each heading is the source file the entry lives in.
@@ -171,45 +173,35 @@ required; the options are the same as `mineFromXpub`.
 
 #### `buildScheduleArtifact(provider, computeRootAddress, derivedAddresses, opts?)`
 The fold on its own: takes addresses that have already been derived (an array
-or a stream) and calls the oracle chunk by chunk. Returns
-`{ version, lane, birthHeight, root, width, peaks, addresses, paths, … }`.
-
-#### `graftArtifact(provider, computeRootAddress, currentArtifact, newAddresses, opts?)`
-Builds the artifact for a graft: folds a new batch onto an existing artifact
-without committing anything, and records the root before and after. The batch
-is limited to one transaction's worth. If `walletAddress` is given, the
-artifact's root is first checked against the wallet's live `serialRoot()`, and
-a mismatch throws.
+or a stream) and folds them. Returns `{ version, lane, deployHeight, root,
+width, … }`.
 
 ### The lean artifact — `src/artifact.js`
 
 A schedule is stored as its derivation rather than as its list of addresses:
-one xpub, the width, the peaks and the root. That is about 1 KB for any width,
-against about 138 MB for a year's list of addresses, which would not fit in
-browser storage.
+one xpub, the width and the root. That is about 1 KB for any width, against
+about 138 MB for a year's list of addresses, which would not fit in browser
+storage.
 
-#### `makeLeanArtifact({ lane?, stemXpub, width, peaks, root, subSummits? })`
-Builds the lean record `{version, kind: "lean", lane, stemXpub, width, peaks,
-root, birthHeight}` from a mine's output. It checks the xpub string, that the
-width is positive, that `peaks.length === numOfPeaks(width)`, and that a root
-is present. `subSummits` (the mine's per-part summits) is optional and is
-stored in the record.
+#### `makeLeanArtifact({ lane?, stemXpub, width, root })`
+Builds the lean record `{version, kind: "lean", lane, stemXpub, width, root,
+deployHeight}` from a mine's output. It checks the xpub string, that the width
+is a power of two, and that a root is present.
 
 #### `leanLeafAddress(lean, i)`
 Returns address *i* of the schedule, derived from `stemXpub` in about 0.84 ms
 instead of read from a list. It is the only derivation the signing path needs
 for window *i*.
 
-#### `leanLeafDataAt(lean)`
-Returns a function `leafAt(i)` that computes a leaf's data on demand. This is
-the form of leaf source that `partialMountain` accepts when there is no
-array. Each call is one child-key derivation and one hash.
+#### `leanLeafHashAt(lean)`
+Returns a function `leafAt(i)` that computes a leaf's hash on demand — the
+leaf source `buildSlice` and `buildPart` accept when there is no array. Each
+call is one child-key derivation and one leaf hash.
 
 #### `anchorArtifact(provider, walletAddress, lean)`
-Checks the artifact against the chain: `peakBagging(lean.width, lean.peaks)`
-must equal the wallet's live `serialRoot()`. This is one `eth_call` and a few
-local hashes; call it before doing any proof work at signing time. If the two
-roots differ it throws, reporting both.
+Checks the artifact against the chain: `lean.root` must equal the wallet's
+live `serialRoot()`. This is one `eth_call`; call it before doing any proof
+work at signing time. If the two roots differ it throws, reporting both.
 
 #### `parseArtifact(text)` / `serializeArtifact(artifact)`
 Converts an artifact to JSON and back, with validation on the way in. A lean
@@ -235,11 +227,12 @@ message}, height }`. The function computes `TypedDataEncoder.hash(...)` and
 passes the resulting bytes32 into the same pipeline. Everything after the
 digest is identical to `serialSignPersonal`.
 
-#### `serialProof(artifact, ordinal, {log}?)`
-The default proof builder: `partialMountain` over the artifact's tree at
-`ordinal` (1-based). A lean artifact provides the on-demand leaf function; an
-older artifact type that stores the addresses maps its list up front. Returns
-`{leafPosition, summitPosition, summitHash, siblings}`.
+#### `serialProof(artifact, leafIndex, {log}?)`
+The default proof builder: the slice cache's path for the leaf at `leafIndex`
+(0-based). A lean artifact provides the on-demand leaf function; an older
+artifact type that stores the addresses maps its list up front. Returns
+`{leafIndex, siblings}` — a flat bottom-up sibling array, sealed against the
+artifact's root.
 
 #### `makeProofBuilder(pool)`
 Turns a pool that produces proofs in parallel into a `buildProof` function for
@@ -272,19 +265,23 @@ The policy message, as a string.
 ### Proofs — the fold engine, `src/fold-coordinator.js` + `src/fold-range.js`
 
 #### `foldCoordinator(opts)`
-Folds a whole schedule in parallel. It starts a capped pool of workers, gives
-each one a leaf range from the width's decomposition, collects the summits by
-id, and merges them with `mergeState`.
+Folds a whole schedule in parallel. It spawns a capped pool of workers once,
+gives each one aligned parts of the width until the queue is dry, and folds
+the part roots in fixed order.
 
-`opts = { spawn, workerUrl, xpub, width, subSize?, cap?, partLeaves?,
-onSummit? }`. `spawn(workerUrl)` must return a handle with the browser
-`Worker` interface, `{postMessage, onmessage, onerror, terminate}`. The
-caller supplies the spawner: `nodeWorkerSpawner` for Node, or a wrapper around
-`new Worker(url)` in a browser.
+`opts = { spawn, workerUrl, xpub, width, partLeaves?, cap?, onSummit? }`.
+`spawn(workerUrl)` must return a handle with the browser `Worker` interface,
+`{postMessage, onmessage, onerror, terminate}`. The caller supplies the
+spawner: `nodeWorkerSpawner` for Node, or a wrapper around `new Worker(url)`
+in a browser.
 
-Returns `{root, width, peaks, subSummits}`, the same values the oracle
-produces. Workers derive their own leaves, and only 32-byte summits are
-passed between workers.
+Returns `{root, width, partSize, partRoots}`. Workers derive their own leaves,
+and only a 32-byte part root is passed back per part.
+
+`foldCoordinatorSMP(opts)` is the same with a sub-chunk granularity: the
+pool holds sub-chunks (`subSize` leaves) instead of parts, so a small pool
+stays busy on work that cannot finish sooner than a sub-chunk.
+`foldCoordinatorInThread(opts)` is the same fold without workers.
 
 ### Making the parallel genesis fast
 
@@ -326,38 +323,23 @@ The Node version of the spawner, for `foldCoordinator` and `parallelProof`:
 it wraps a `worker_threads` Worker in the same handle interface. It is only
 for Node use; in the browser, pass your own spawner.
 
-#### `foldRange({ xpub, startIdx, endIdx, subSize?, targetOrdinal?, onProgress? })`
-Folds one part of the schedule, the leaf range `[startIdx, endIdx)`. It
-derives the leaves locally and folds them in sub-chunks of `subSize` (default
-1024), merging as it goes. Returns `{root, width, peaks, summitHash}`, plus
-`localPath` when `targetOrdinal` is given. It does no RPC, no storage and no
-timers, so it runs unchanged inside a worker.
+#### `foldRange({ xpub, startIdx, endIdx, subSize?, targetLeafIndex?, onProgress? })`
+Folds one part of the schedule, the leaf range `[startIdx, endIdx)` (a
+power-of-two block, aligned to its length). It derives the leaves locally and
+folds them into the part root. Returns `{startIdx, endIdx, partSize, leafCount,
+root}`, plus `localPath` when `targetLeafIndex` is given. It does no RPC, no
+storage and no timers, so it runs unchanged inside a worker.
 
 #### `parallelProof(opts)`
-Produces the same proof as `partialMountain`, but in parallel: same inputs
-(`xpub, width, ordinal, peaks`), same output shape. It splits the mountain
-that contains the ordinal into aligned sub-mountains, folds each one in a
-worker, stitches the siblings and verifies that the climb ends at the stored
-peak.
+Produces the same proof as `serialProof`, but with the slice's parts built in
+parallel: same inputs (`xpub, width, leafIndex`), same output shape
+`{leafIndex, siblings}`. It builds the slice's parts in workers (see
+`foldCoordinator`), takes the path from the slice, and verifies it against the
+stored root.
 
-`opts = { spawn, workerUrl, xpub, width, ordinal, peaks, subSize?,
-subsPerMountain?, cap?, subSummits?, fineSplit?, onProgress?, onStage? }`. If
-the artifact carries `subSummits`, they are used instead of re-folding those
-sub-mountains.
-
-#### `stitchSiblings({ localPath, subSummitPos, subs, summitPos, baseLeaf? })`
-Builds the full sibling array from the target sub-mountain's local path, the
-sub-summits and the mountain's summit. The result is in the contract's order:
-`siblings[i]` is the sibling at height `i+1`, going up.
-
-#### `verifyStitched({ leafOrdinal, leafDataHash, siblings, peak })`
-The check that closes the parallel path: it climbs the leaf up the stitched
-siblings and requires the result to equal the stored peak. A wrong stored
-sub-summit or peak makes this throw.
-
-#### `clampFineSplit(want, span)`
-Clamps a requested worker count to what the entry's size allows: a power of
-two that divides the span, leaving at least two leaves per worker.
+`opts = { spawn, workerUrl, xpub, width, leafIndex, partLeaves?, cap?,
+onProgress?, onStage? }`. The widen rule applies: a leaf's sibling path spans
+the whole tree above the part level, so the slice must cover every part.
 
 ### Helpers — `src/helpers.js`
 
@@ -375,23 +357,24 @@ signatures, never written out.
 Estimates a gas limit with 30% added, and returns `fallback` if the estimate
 fails.
 
-### The MMR functions — re-exported from `mmr-js`
+### The merkle tree — `src/merkle/tree.js`, `src/merkle/slice.js`, `src/merkle/fold.js`
 
-The schedule is a Merkle Mountain Range, and the functions below are
-`mmr-js`'s, re-exported here so that one import gives you both. They are
-documented in full in the `mmr-js` README.
+The schedule is a perfect binary Merkle tree in the OZ dialect: leaf
+`keccak256(keccak256(abi.encode(address)))`, branch
+`keccak256(concat(sorted(a, b)))`, root the single top hash of the fixed-order
+fold. A schedule's width is a power of two.
 
-Structure: `heightAt(index)`, `getChildren(index)`, `isLeaf(index)`,
-`getSize(width)`, `getLeafIndex(width)`, `numOfPeaks(width)`,
-`getPeakIndexes(width)`, `mountainHeight(size)`.
+Tree: `merkleLeafHash(address)`, `merkleNodeHash(a, b)`,
+`merkleRoot(leafAt, width)`, `merkleProofAt(leafAt, width, leafIndex)`,
+`merkleVerify(proof, root, address)`.
 
-Hashing: `hashLeaf(index, dataHash)`, `hashBranch(index, left, right)`,
-`peakBagging(width, peaks)`.
+Slice cache: `buildPart({partIndex, partSize, leafAt})`,
+`buildSlice({from, to, partSize, leafAt, width, root})`,
+`pathInSlice(slice, leafIndex)`, `verifySlicePath(slice, leafIndex, root)`,
+`rollSlice(slice, {from, to, leafAt, width, root})`, `covers(slice, leafIndex)`.
 
-Proofs and bulk build: `partialMountain(scheduleData, ordinal, peaks)`,
-`climbUpFromLeaf(leafOrdinal, leafDataHash, siblings, expectedPeakHash)`,
-`buildChunk(leafData, shift?)`, `mergeState(width, peaks, summitHash,
-chunkLeaves, baseShift?)`, `decompose(width)`, `pyramidFold(leafData)`.
+Fold: `foldHashes(hashes)`, `foldPartRoots(partRoots)`,
+`partSizeFor(width, want?)`, `partRanges(width, partSize)`.
 
 ## Getting a genesis root
 
@@ -411,12 +394,12 @@ const artifact = await mineFromXpub(provider, ORACLE_ADDRESS, xpub, {
   count: 8,                                               // you decide how many keys
   onProgress: ({ phase, done, total }) => console.log(phase, done, total),
 });
-console.log(artifact.root, artifact.width, artifact.peaks);
+console.log(artifact.root, artifact.width);
 ```
 
 `mineSchedule` does the same when you have the mnemonic rather than the xpub.
 The `root` and `width` it returns are what the deployment records on-chain
-(`initialize` / `serialRoot`); `birthHeight` is the block of the deployment.
+(`initialize` / `serialRoot`); `deployHeight` is the block of the deployment.
 
 ## Storing the artifact for later signing
 
@@ -429,16 +412,15 @@ import { makeLeanArtifact, serializeArtifact, parseArtifact, xpubForLane } from 
 const lean = makeLeanArtifact({
   lane: MESSAGE_LANE_ROOT,
   stemXpub: xpubForLane(mnemonic),
-  width: artifact.width, peaks: artifact.peaks, root: artifact.root,
-  subSummits: artifact.subSummits ?? null,               // optional, from a parallel mine
+  width: artifact.width, root: artifact.root,
 });
 const stored = serializeArtifact(lean);                  // write this JSON
 const back = parseArtifact(stored);                      // read it back later
 ```
 
-The record holds `lane`, `stemXpub`, `width`, `peaks`, `root` and
-`birthHeight`. No addresses are stored: `leanLeafAddress(lean, w)` derives one
-in about 0.84 ms when it is needed.
+The record holds `lane`, `stemXpub`, `width`, `root` and `deployHeight`. No
+addresses are stored: `leanLeafAddress(lean, w)` derives one in about 0.84 ms
+when it is needed.
 
 ## Signing a message — the serial path
 
@@ -457,7 +439,7 @@ const DEVICE = {                                              // the signing dev
 const { blob, encoded } = await serialSignPersonal(
   pc, cfg, console.log, DEVICE, lean, birthHeight, VALIDITY_WINDOW_BLOCKS);
 
-// blob = { height, serialKey, signature, leafNode, width, siblings, peaks }
+// blob = { height, serialKey, signature, leafIndex, width, siblings }
 // encoded = the ABI encoding of that struct, in the contract's order
 ```
 
@@ -477,15 +459,14 @@ supplied; the next section uses it.
 
 ## Signing with workers — the parallel proof
 
-On a large schedule, the default proof builder re-folds the whole mountain
-that contains the target leaf, which is expensive at 2^21 leaves.
-`parallelProof` does the same work in sub-mountains spread over worker
-threads, and the artifact's stored `subSummits` let it answer most of them
-from storage instead of folding them. The proof is the same as the serial
-one, bit for bit, and so is the resulting blob.
+On a large schedule, the default proof builder builds the whole slice — every
+part of the tree — because a leaf's sibling path spans the whole tree above
+the part level (the widen rule). `parallelProof` builds those parts in
+worker threads instead of in the thread that is signing. The proof is the
+same as the serial one, bit for bit, and so is the resulting blob.
 
-A worker gets one message, `{xpub, startIdx, endIdx, subSize, targetOrdinal}`,
-and answers with `foldRange`'s result, `{ok, summitHash, localPath?}`:
+A worker gets one message, `{xpub, partIndex, partSize}`, and answers with
+`foldRange`'s result root `{ok, root}`:
 
 ```js
 // chunk-worker.js (browser Worker) or chunk-worker.cjs (Node worker_threads)
@@ -493,9 +474,9 @@ const { parentPort } = require("node:worker_threads");
 parentPort.on("message", async (msg) => {
   const { foldRange } = await import("succession-library-js");
   try {
-    const r = await foldRange(msg);
-    parentPort.postMessage({ id: msg.id, ok: true, summitHash: r.summitHash,
-      width: String(r.width), ...(r.localPath ? { localPath: r.localPath } : {}) });
+    const startIdx = msg.partIndex * msg.partSize;
+    const r = await foldRange({ xpub: msg.xpub, startIdx, endIdx: startIdx + msg.partSize });
+    parentPort.postMessage({ id: msg.id, ok: true, root: r.root });
   } catch (e) { parentPort.postMessage({ id: msg.id, ok: false, error: e.message }); }
 });
 ```
@@ -510,7 +491,7 @@ const spawn = nodeWorkerSpawner(workerPath);                      // Node
 // In a browser: spawn = async () => a Worker wrapping chunkWorkerUrl as
 // {postMessage, onmessage, onerror, terminate}
 
-const buildProof = makeProofBuilder({ spawn, workerUrl: workerPath, subSize: 1024, subsPerMountain: 8 });
+const buildProof = makeProofBuilder({ spawn, workerUrl: workerPath, cap: 8 });
 const { blob, encoded } = await serialSignPersonal(
   pc, cfg, log, DEVICE, lean, birthHeight, VALIDITY_WINDOW_BLOCKS, buildProof);
 ```
@@ -523,26 +504,23 @@ window.
 
 ### The cost of parallelism
 
-The fold is the only part that runs in parallel; merging the parts is serial
-and cheap, one `mergeState` per part. Starting a worker has a cost, so the
-pool only pays off above a certain width: on the author's machine the serial
-mine is used up to a month of leaves (54,000) and the worker pool above it.
-The library guarantees only that the parallel result equals the serial one:
-same root, same proof.
+Building the parts is the only part that runs in parallel: the parts are
+folded in workers, then the path is one array walk over the built slice and a
+seal against the stored root. Starting a worker has a cost, so the pool only
+pays off above a certain width; a small schedule is cheaper built in the
+thread that is signing. The library guarantees only that the parallel result
+equals the serial one: same root, same proof.
 
 ### Two requirements for the parallel path
 
-1. **Alignment.** Part boundaries must fall on the binary decomposition of
-   the total width, so a part is a power-of-two multiple of the leaf count.
-   A part that crosses a mountain boundary builds a different structure, and
-   the merged root will not equal the sequential one. The coordinator and
-   `foldRange` enforce this; callers who supply their own parts must respect
-   it.
-2. **Proof continuity.** The stitched siblings are the local path within the
-   target sub-mountain followed by one neighbouring summit per merge level.
-   Above the mountain that contains the ordinal, the other peaks are carried
-   in the blob's `peaks` array. `stitchSiblings` builds this array and
-   `verifyStitched` checks it.
+1. **Alignment.** A part is an aligned power-of-two block of leaves —
+   `partSizeFor(width, partLeaves)` gives the part size, and `partRanges`
+   gives the boundaries. `buildPart` and `foldRange` enforce the power-of-two
+   part and its alignment; a misaligned part builds a different subtree.
+2. **The widen rule.** A leaf's sibling path includes blocks above the part
+   level, and those blocks can span several parts. So the slice must cover
+   every part the path needs, or `pathInSlice` throws. `parallelProof`
+   builds the whole slice, which always covers it.
 
 ## A worked example: commit, prove, verify (offline)
 
@@ -553,34 +531,22 @@ record, and recover the signer from the digest.
 import { Mnemonic, HDNodeWallet, ethers } from "ethers";
 import {
   deriveScheduleAddressesFromMnemonic, xpubForLane, MESSAGE_LANE_ROOT,
-  makeLeanArtifact, leanLeafAddress, peakBagging,
-  getPeakIndexes, hashLeaf, hashBranch, getSize, getLeafIndex, heightAt, getChildren,
+  makeLeanArtifact, leanLeafAddress, merkleLeafHash, merkleRoot,
   serialDigestJS, windowOfJS, VALIDITY_WINDOW_BLOCKS,
 } from "succession-library-js";
 
 const MNEMONIC = Mnemonic.fromEntropy("0x" + "11".repeat(16)).phrase;
 
-// 1. The leaves: the lane's addresses (the key list), data-hashed.
+// 1. The leaves: the lane's addresses (the key list), leaf-hashed.
 const leaves = deriveScheduleAddressesFromMnemonic(MNEMONIC, 8, MESSAGE_LANE_ROOT);
-const data = leaves.map((l) => ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(["address"], [l.address])));
+const leafAt = (i) => merkleLeafHash(leaves[i].address);
 
 // 2. Fold them (the oracle does this on-chain; here it is local).
-const nodes = new Map();
-for (let i = 0; i < data.length; i++) {
-  const pos = getLeafIndex(BigInt(i + 1));
-  nodes.set(pos, hashLeaf(pos, data[i]));
-}
-const W = BigInt(data.length);
-for (let j = 1n; j <= getSize(W); j++) {
-  if (heightAt(j) === 1) continue;
-  const [l, r] = getChildren(j);
-  if (nodes.has(l) && nodes.has(r)) nodes.set(j, hashBranch(j, nodes.get(l), nodes.get(r)));
-}
-const peaks = getPeakIndexes(W).map((p) => nodes.get(p));
-const root = peakBagging(W, peaks);
+const W = leaves.length;                                   // a power of two
+const root = merkleRoot(leafAt, W);
 
 // 3. The lean record.
-const lean = makeLeanArtifact({ lane: MESSAGE_LANE_ROOT, stemXpub: xpubForLane(MNEMONIC), width: Number(W), peaks, root });
+const lean = makeLeanArtifact({ lane: MESSAGE_LANE_ROOT, stemXpub: xpubForLane(MNEMONIC), width: W, root });
 
 // 4. Sign a message at the window now open.
 const birthHeight = 1000;
@@ -600,8 +566,6 @@ ethers.recoverAddress(digest, sig) === leanLeafAddress(lean, Number(window));   
 ## Licence
 
 The code in this repository is released into the public domain under CC0 1.0
-(`LICENSE`). The `mmr-js` functions it re-exports remain under that project's
-MIT licence (`LICENSE-MMR` reproduces the MIT text that originated in
-[wanseob/solidity-mmr](https://github.com/wanseob/solidity-mmr)); see
-Credits above for the details. `package.json` declares the combination
+(`LICENSE`). The dependency `@openzeppelin/merkle-tree` is MIT; see Credits
+above for the details. `package.json` declares the combination
 `(MIT OR CC0-1.0)`.
