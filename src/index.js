@@ -51,3 +51,12 @@ export {
 export { foldRange } from "./fold-range.js";
 
 export { underfundCheck, estimateGasLimit } from "./helpers.js";
+
+export {
+  leafHash as merkleLeafHash, nodeHash as merkleNodeHash,
+  computeRoot as merkleRoot, proofAt as merkleProofAt, verify as merkleVerify,
+} from "./merkle/tree.js";
+
+export {
+  buildPart, buildSlice, pathInSlice, verifySlicePath, rollSlice, covers,
+} from "./merkle/slice.js";

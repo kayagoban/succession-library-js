@@ -11,6 +11,7 @@
     "test": "node --test test/*.test.js"
   },
   "dependencies": {
+    "@openzeppelin/merkle-tree": "^1.0.8",
     "ethers": "^6.18.0",
     "mmr-js": "github:kayagoban/mmr-js"
   },
