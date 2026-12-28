@@ -59,33 +59,43 @@ export async function foldCoordinator(opts) {
   const cap = Math.max(1, Math.min(opts.cap ?? 8, ranges.length));
   const onSummit = opts.onSummit ?? null;
 
-  // A pool: one spawned worker per part, in cap-sized waves.
+  // A pool: cap workers, spawned once, each taking the next free part.
   const results = new Array(ranges.length);
   let next = 0;
-  const runWave = async () => {
-    const wave = [];
-    while (wave.length < cap && next < ranges.length) {
+
+  // Ask one worker for one part: post the job, wait for its answer.
+  const ask = (w, partIndex) =>
+    new Promise((resolve, reject) => {
+      const onMsg = (ev) => {
+        const d = ev.data ?? ev;
+        if (d && d.progress) return;        // ticks are not the answer
+        w.onmessage = null;
+        resolve(d);
+      };
+      w.onmessage = onMsg;
+      w.onerror = (e) => reject(new Error("chunk-worker error: " + (e.message || e)));
+      w.postMessage({ id: partIndex, xpub, partIndex, partSize });
+    });
+
+  // One worker's whole life: take parts until none are left.
+  const work = async (w) => {
+    for (;;) {
+      if (next >= ranges.length) return;
       const job = ranges[next++];
-      wave.push((async () => {
-        const w = await spawn(opts.workerUrl);
-        const answer = await new Promise((resolve, reject) => {
-          w.onmessage = (ev) => {
-            const d = ev.data ?? ev;
-            if (d && d.progress) return;      // ticks are not the answer
-            resolve(d);
-          };
-          w.onerror = (e) => reject(new Error("chunk-worker error: " + (e.message || e)));
-          w.postMessage({ id: job.partIndex, xpub, partIndex: job.partIndex, partSize });
-        });
-        w.terminate?.();
-        if (!answer.ok) throw new Error(`part ${job.partIndex} failed: ${answer.error}`);
-        results[job.partIndex] = answer.root;
-        onSummit?.(partSize);               // the bridge sums LEAVES
-      })());
+      const answer = await ask(w, job.partIndex);
+      if (!answer.ok) throw new Error(`part ${job.partIndex} failed: ${answer.error}`);
+      results[job.partIndex] = answer.root;
+      onSummit?.(partSize);                 // the bridge sums LEAVES
     }
-    await Promise.all(wave);
   };
-  while (next < ranges.length) await runWave();
+
+  const pool = [];
+  for (let i = 0; i < cap; i++) pool.push(await spawn(opts.workerUrl));
+  try {
+    await Promise.all(pool.map(work));
+  } finally {
+    for (const w of pool) w.terminate?.();
+  }
   if (results.some((r) => !r)) throw new Error("foldCoordinator: a part never answered");
 
   const root = foldPartRoots(results);
@@ -126,31 +136,39 @@ export async function foldCoordinatorSMP(opts) {
   // [i*subSize, (i+1)*subSize)
   const subRoots = new Array(jobsCount);
   let next = 0;
-  const runWave = async () => {
-    const wave = [];
-    while (wave.length < cap && next < jobsCount) {
+
+  const ask = (w, i) =>
+    new Promise((resolve, reject) => {
+      const onMsg = (ev) => {
+        const d = ev.data ?? ev;
+        if (d && d.progress) return;
+        w.onmessage = null;
+        resolve(d);
+      };
+      w.onmessage = onMsg;
+      w.onerror = (e) => reject(new Error("chunk-worker error: " + (e.message || e)));
+      w.postMessage({ id: i, xpub, startIdx: i * subSize, endIdx: (i + 1) * subSize });
+    });
+
+  const work = async (w) => {
+    for (;;) {
+      if (next >= jobsCount) return;
       const i = next++;
-      wave.push((async () => {
-        const w = await opts.spawn(opts.workerUrl);
-        const answer = await new Promise((resolve, reject) => {
-          w.onmessage = (ev) => {
-            const d = ev.data ?? ev;
-            if (d && d.progress) return;
-            resolve(d);
-          };
-          w.onerror = (e) => reject(new Error("chunk-worker error: " + (e.message || e)));
-          w.postMessage({ id: i, xpub, startIdx: i * subSize, endIdx: (i + 1) * subSize });
-        });
-        w.terminate?.();
-        if (!answer.ok) throw new Error(`sub-chunk ${i} failed: ${answer.error}`);
-        subRoots[i] = answer.root;
-        onProgress?.(subSize, width);
-        onSummit?.(subSize);
-      })());
+      const answer = await ask(w, i);
+      if (!answer.ok) throw new Error(`sub-chunk ${i} failed: ${answer.error}`);
+      subRoots[i] = answer.root;
+      onProgress?.(subSize, width);
+      onSummit?.(subSize);
     }
-    await Promise.all(wave);
   };
-  while (next < jobsCount) await runWave();
+
+  const pool = [];
+  for (let i = 0; i < cap; i++) pool.push(await opts.spawn(opts.workerUrl));
+  try {
+    await Promise.all(pool.map(work));
+  } finally {
+    for (const w of pool) w.terminate?.();
+  }
   if (subRoots.some((r) => !r)) throw new Error("foldCoordinatorSMP: a sub-chunk never answered");
 
   // fold the sub-roots into the part roots, then the part roots into the root
