@@ -28,25 +28,28 @@ export {
 } from "./lanes.js";
 
 export {
-  mineSchedule, mineFromXpub, buildScheduleArtifact,
+  mineSchedule, mineFromXpub, buildScheduleArtifact, mineXpubFast,
 } from "./mine.js";
 
 export {
-  makeLeanArtifact, leanLeafAddress, leanLeafHashAt, anchorArtifact,
+  makeLeanArtifact, makeLeanArtifactFast, leanLeafAddress, leanLeafHashAt, anchorArtifact,
   parseArtifact, serializeArtifact,
 } from "./artifact.js";
 
 export {
-  serialSignPersonal, serialSignTypedData, serialDigestJS, windowOfJS,
-  serialProof, makeProofBuilder, ceilingCheck, CEILING_REFUSAL,
+  serialSignPersonal, serialSignTypedData, serialSignPersonalFast, serialSignTypedDataFast,
+  proofBuilderFast, serialDigestJS, windowOfJS,
+  serialProof, serialProofFast, makeProofBuilder, makeProofBuilderFast, ceilingCheck, CEILING_REFUSAL,
 } from "./sign.js";
 
 export {
-  parallelProof,
+  parallelProof, parallelProofFast, clampFineSplit,
   foldCoordinator, foldCoordinatorSMP, foldCoordinatorInThread, foldPartInThread, nodeWorkerSpawner,
 } from "./fold-coordinator.js";
 
 export { foldRange } from "./fold-range.js";
+
+export { merkle_buildThinSlice, merkle_fineSlice } from "./merkle/slice.js";
 
 export { underfundCheck, estimateGasLimit } from "./helpers.js";
 

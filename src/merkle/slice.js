@@ -43,7 +43,7 @@ function partCount(width, partSize) {
 
 /// Build one part's tree. node[h] is the array of 2^(log2(partSize)-h) nodes
 /// at height h (h = 0 are the leaf hashes, h = log2(partSize) the part root).
-export function merkle_buildPart({ partIndex, partSize, leafAt }) {
+export function merkle_buildPart({ partIndex, partSize, leafAt, leafStart = null }) {
   if (!Number.isInteger(partIndex) || partIndex < 0)
     throw new Error(`merkle: partIndex ${partIndex} must be a non-negative integer`);
   if (!isPow2(partSize))
@@ -51,8 +51,12 @@ export function merkle_buildPart({ partIndex, partSize, leafAt }) {
   const levels = Math.log2(partSize);
   const node = new Array(levels + 1);
   node[0] = new Array(partSize);
+  // leafStart: the absolute leaf index of the block's first leaf — for a
+  // sub-block of a part (the fine split), where partIndex's own grid does
+  // not apply. Absent, the grid is partIndex * partSize as before.
+  const base = leafStart ?? partIndex * partSize;
   for (let j = 0; j < partSize; j++) {
-    node[0][j] = leafAt(partIndex * partSize + j); // 0-based leafIndex
+    node[0][j] = leafAt(base + j); // 0-based leafIndex
   }
   for (let h = 1; h <= levels; h++) {
     const prev = node[h - 1];
@@ -78,6 +82,99 @@ export function merkle_buildSlice({ from, to, partSize, leafAt, width, root }) {
     parts.set(pi, merkle_buildPart({ partIndex: pi, partSize, leafAt }));
   }
   return { from, to, partSize, width, parts, root: root ?? null, leafAt: leafAt ?? null };
+}
+
+/// Build a THIN slice: the same returned shape as merkle_buildSlice, but the
+/// parts that are not the leaf's own are roots-only stand-ins
+/// ({partIndex, partSize, node:null, root: partRoots[pi]}) — the upper path
+/// reads .root alone, so the rest of the tree need not be folded again.
+/// The leaf's own part is still a full grid (its local path needs node[h][j]).
+///
+/// partRoots: the stored part roots, one per part (width/partSize).
+/// targetLeafIndex: the leaf whose part gets a full grid.
+/// merkle_buildSlice (the whole-tree slice) is left untouched beside this.
+export function merkle_buildThinSlice({ from, to, partSize, leafAt, width, root, partRoots, targetLeafIndex }) {
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from)
+    throw new Error(`merkle: bad slice range [${from}, ${to}]`);
+  const n = partCount(width, partSize);
+  if (to >= width) throw new Error(`merkle: to ${to} outside width ${width}`);
+  if (!Array.isArray(partRoots) || partRoots.length !== n)
+    throw new Error(`merkle: partRoots length ${partRoots?.length} does not match ${n} parts (width ${width} / partSize ${partSize})`);
+  const firstPart = Math.floor(from / partSize);
+  const lastPart = Math.floor(to / partSize);
+  const leafPart = Math.floor(targetLeafIndex / partSize);
+  const parts = new Map();
+  for (let pi = firstPart; pi <= lastPart; pi++) {
+    if (pi === leafPart) {
+      parts.set(pi, merkle_buildPart({ partIndex: pi, partSize, leafAt }));
+    } else {
+      parts.set(pi, { partIndex: pi, partSize, node: null, root: partRoots[pi] });
+    }
+  }
+  return { from, to, partSize, width, parts, root: root ?? null, leafAt: leafAt ?? null };
+}
+
+/// THE FINE SPLIT — the leaf's path when its own part is folded in `split`
+/// aligned sub-blocks (each partSize/split leaves) instead of whole.
+///
+/// The tree is perfect, so this needs no stitch of the MMR kind: a sub-block
+/// is a perfect subtree, its root is a leaf-block fold, and the sub-roots
+/// fold exactly like part roots do. The leaf's sibling path is:
+///   (a) its local path inside its sub-block      — partPath of the sub grid
+///   (b) the sibling sub-roots, level by level    — the k sub-roots folded
+///   (c) the part-level siblings up to the root   — upperPath of the slice
+///
+/// split: a power of two dividing partSize (>= 2 leaves per sub-block).
+/// subRoots: the k sub-block roots of the leaf's part, in order (from worker
+///           folds — the caller supplies them; this function hashes nothing
+///           beyond the k-value folds of (b)).
+/// Returns { leafIndex, leafDataHash, siblings } — same shape as
+/// merkle_pathInSlice.
+export function merkle_fineSlice({ slice, leafIndex, split, subRoots }) {
+  if (!Number.isInteger(leafIndex) || leafIndex < 0 || leafIndex >= slice.width)
+    throw new Error(`merkle: leafIndex ${leafIndex} outside width ${slice.width}`);
+  const partSize = slice.partSize;
+  if (!Number.isInteger(split) || split < 2 || (split & (split - 1)) !== 0)
+    throw new Error(`merkle: split ${split} must be a power of two >= 2`);
+  if (partSize % split !== 0)
+    throw new Error(`merkle: split ${split} does not divide partSize ${partSize}`);
+  const subSize = partSize / split;
+  if (subSize < 2) throw new Error(`merkle: sub-block ${subSize} < 2 leaves`);
+  if (!Array.isArray(subRoots) || subRoots.length !== split)
+    throw new Error(`merkle: subRoots length ${subRoots?.length} does not match split ${split}`);
+
+  const pi = Math.floor(leafIndex / partSize);
+  const part = slice.parts.get(pi);
+  if (!part) throw new Error(`merkle: part ${pi} not in slice`);
+  const localIndex = leafIndex - pi * partSize;
+  const subIndex = Math.floor(localIndex / subSize);
+  const subLocal = localIndex - subIndex * subSize;
+
+  // (a) the leaf's path inside its sub-block: build only that sub-block's grid.
+  const subPart = merkle_buildPart({
+    partIndex: pi * split + subIndex, partSize: subSize, leafAt: slice.leafAt,
+    leafStart: leafIndex - subLocal,
+  });
+  const tail = partPath(subPart, subLocal);
+  // sub-block sibling roots inside the part: at level k the sub-block's
+  // sibling is another sub-block root; fold the k roots to the part root as
+  // upperPath's blockRoot does for part roots.
+  const siblingsUp = [];
+  let block = subIndex;
+  let span = 1;
+  let level = subRoots.slice();
+  while (level.length > 1) {
+    const sib = block ^ 1;
+    siblingsUp.push(level[sib]);
+    block = block >> 1;
+    span *= 2;
+    const next = new Array(level.length / 2);
+    for (let i = 0; i < level.length; i += 2) next[i / 2] = merkle_nodeHash(level[i], level[i + 1]);
+    level = next;
+  }
+  const upper = upperPath(slice, pi);
+  const leafDataHash = slice.leafAt ? slice.leafAt(leafIndex) : subPart.node[0][subLocal];
+  return { leafIndex, partIndex: pi, leafDataHash, siblings: [...tail, ...siblingsUp, ...upper] };
 }
 
 /// The sibling path of a leaf inside its part: bottom-up siblings from

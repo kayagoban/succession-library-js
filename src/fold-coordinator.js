@@ -290,3 +290,128 @@ export async function parallelProof(opts) {
   const p = merkle_pathInSlice(slice, leafIndex);
   return { leafIndex: p.leafIndex, siblings: p.siblings };
 }
+
+/// THE FINE-SPLIT CLAMP (the MMR's law on a perfect tree): the requested
+/// worker count clamped to a legal geometry — a power of two dividing
+/// partSize, each sub-block at least 2 leaves.
+export function clampFineSplit(want, partSize) {
+  let n = Math.max(1, Math.floor(Number(want) || 1));
+  if ((n & (n - 1)) !== 0) n = n < 2 ? 1 : 1 << (31 - Math.clz32(n));
+  while (n > 1 && (partSize % n !== 0 || partSize / n < 2)) n >>= 1;
+  return n;
+}
+
+/// THE FAST PARALLEL PROOF: the thin slice when the caller passes the mine's
+/// part roots (opts.partRoots, the artifact's field) — the upper path is
+/// built from them, no worker fan-out, and only the leaf's own part is
+/// folded. With opts.root the path is sealed (merkle_climb lands on the
+/// stored root).
+///
+/// THE FINE SPLIT (opts.fineSplit, clamped by clampFineSplit): the leaf's
+/// part is folded as k aligned sub-blocks instead of whole. Each sub-block
+/// is a part at partSize/k on the absolute grid; with a spawn pool the
+/// sub-blocks fold on workers (the same {xpub, partIndex, partSize} protocol),
+/// else in-thread. The leaf's path is then merkle_fineSlice's: its path
+/// inside the sub-block, the sibling sub-roots, then the part-level path.
+///
+/// parallelProof (the whole-tree fan-out) is left untouched beside this.
+export async function parallelProofFast(opts) {
+  const { xpub, leafIndex } = opts;
+  const width = Number(opts.width);
+  if (!Number.isInteger(leafIndex) || leafIndex < 0 || leafIndex >= width)
+    throw new Error(`parallelProofFast: leafIndex ${leafIndex} outside width ${width}`);
+  const onStage = opts.onStage ?? null;
+  const onProgress = opts.onProgress ?? null;
+  const partSize = merkle_partSizeFor(width, opts.partLeaves ?? 2048);
+  const ranges = merkle_partRanges(width, partSize);
+  const targetPart = Math.floor(leafIndex / partSize);
+
+  let partRoots = Array.isArray(opts.partRoots) ? opts.partRoots : null;
+  if (!partRoots) {
+    // no stored roots: fall back to the whole-tree fan-out (the slow path).
+    return parallelProof(opts);
+  }
+  if (partRoots.length !== ranges.length)
+    throw new Error(`parallelProofFast: partRoots length ${partRoots.length} does not match ${ranges.length} parts`);
+  onStage?.("roots");
+
+  const { merkle_buildPart, merkle_pathInSlice, merkle_climb, merkle_fineSlice } = await import("./merkle/slice.js");
+  const { HDNodeWallet } = await import("ethers");
+  const stem = HDNodeWallet.fromExtendedKey(xpub);
+  const fam = stem.deriveChild(0);
+  const leafAt = (i) => merkleLeafHash(fam.deriveChild(i).address);
+  const partsMap = new Map();
+  for (const r of ranges) {
+    partsMap.set(r.partIndex, { partIndex: r.partIndex, partSize, node: null, root: partRoots[r.partIndex] });
+  }
+  const slice = { from: 0, to: width - 1, partSize, width, parts: partsMap, root: opts.root ?? null, leafAt };
+
+  // THE FINE SPLIT: the leaf's part folded as k sub-blocks of subSize leaves.
+  const split = clampFineSplit(opts.fineSplit ?? 1, partSize);
+  if (split > 1) {
+    const subSize = partSize / split;
+    onStage?.("part");
+    const subRoots = new Array(split);
+    const subBase = targetPart * split; // absolute grid: partIndex at subSize granularity
+    if (opts.spawn) {
+      const pool = [];
+      const cap = Math.max(1, Math.min(opts.cap ?? 8, split));
+      for (let i = 0; i < cap; i++) pool.push(await opts.spawn(opts.workerUrl));
+      let next = 0;
+      const ask = (w, subPartIndex) =>
+        new Promise((resolve, reject) => {
+          const onMsg = (ev) => {
+            const d = ev.data ?? ev;
+            if (d && d.progress) return;
+            w.onmessage = null;
+            resolve(d);
+          };
+          w.onmessage = onMsg;
+          w.onerror = (e) => reject(new Error("chunk-worker error: " + (e.message || e)));
+          w.postMessage({ id: subPartIndex, xpub, partIndex: subPartIndex, partSize: subSize });
+        });
+      const work = async (w) => {
+        for (;;) {
+          if (next >= split) return;
+          const j = next++;
+          const answer = await ask(w, subBase + j);
+          if (!answer.ok) throw new Error(`sub-block ${j} failed: ${answer.error}`);
+          subRoots[j] = answer.root;
+          onProgress?.(subSize, subSize);
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      };
+      try {
+        await Promise.all(pool.map(work));
+      } finally {
+        for (const w of pool) w.terminate?.();
+      }
+    } else {
+      for (let j = 0; j < split; j++) {
+        const p = merkle_buildPart({ partIndex: subBase + j, partSize: subSize, leafAt });
+        subRoots[j] = p.root;
+      }
+      onProgress?.(partSize, partSize);
+    }
+    const fp = merkle_fineSlice({ slice, leafIndex, split, subRoots });
+    onStage?.("path");
+    if (opts.root) {
+      const up = merkle_climb(fp.leafDataHash, fp.siblings);
+      if (String(up).toLowerCase() !== String(opts.root).toLowerCase())
+        throw new Error(`parallelProofFast: path for leaf ${leafIndex} lands on ${up}, not root ${opts.root}`);
+    }
+    return { leafIndex: fp.leafIndex, siblings: fp.siblings };
+  }
+
+  onStage?.("part");
+  partsMap.set(targetPart, merkle_buildPart({ partIndex: targetPart, partSize, leafAt }));
+  onProgress?.(partSize, partSize);
+  onStage?.("path");
+  const p = merkle_pathInSlice(slice, leafIndex);
+  if (opts.root) {
+    const up = merkle_climb(p.leafDataHash, p.siblings);
+    if (String(up).toLowerCase() !== String(opts.root).toLowerCase())
+      throw new Error(`parallelProofFast: path for leaf ${leafIndex} lands on ${up}, not root ${opts.root}`);
+  }
+  return { leafIndex: p.leafIndex, siblings: p.siblings };
+}

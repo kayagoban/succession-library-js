@@ -66,7 +66,7 @@ dependency `@openzeppelin/merkle-tree` is MIT. `package.json` declares
    The width is a power of two, and the root is the single top hash of the
    fixed-order fold.
 3. **The window.** Block height *h* belongs to window
-   `(h − birthHeight) / validityWindow`, a zero-based index into the key list.
+   `(h − deployHeight) / validityWindow`, a zero-based index into the key list.
    The key for that window is the leaf at that position.
 4. **The signature.** The signer signs `serialDigest(height, message)` —
    `keccak256(abi.encode("SerialSigner", uint64 height, bytes32 message))` —
@@ -75,14 +75,14 @@ dependency `@openzeppelin/merkle-tree` is MIT. `package.json` declares
    in that order. The inclusion proof ties `serialKey` to the committed
    root, and `leafIndex` is the leaf's 0-based index in the schedule.
 5. **The checks on `height`.** A signing request is refused unless
-   `height ≥ birthHeight`, unless `height ≤ block.number + maxHeightAhead`
+   `height ≥ deployHeight`, unless `height ≤ block.number + maxHeightAhead`
    (the ceiling policy), and unless the height falls in the window that is
    open now. The contract enforces the same three checks.
 
 Two things must match the Solidity byte for byte: `serialDigest` (including
 the `"SerialSigner"` identifier) and the leaf and branch hashes.
 
-## API (55 names)
+## API (66 names)
 
 Each entry gives the function's role and how it is used. The module name in
 each heading is the source file the entry lives in.
@@ -104,7 +104,7 @@ The individual values from `RELEASE_CONFIG`, under the names callers use, and
 the values a Sepolia deployment inscribes:
 
 - `VALIDITY_WINDOW_BLOCKS` (4) — the length of one signature window in blocks.
-  It is the divisor in `window = (height − birthHeight) / validityWindow`, so
+  It is the divisor in `window = (height − deployHeight) / validityWindow`, so
   the sign functions take it as a required argument (`validityWindow`); the
   deployed wallet is the authority (`SerialSigner.validityWindow`).
 - `MAX_HEIGHT_AHEAD_BLOCKS` (50400) — the ceiling the deployment starts with:
@@ -176,6 +176,18 @@ The fold on its own: takes addresses that have already been derived (an array
 or a stream) and folds them. Returns `{ version, lane, deployHeight, root,
 width, … }`.
 
+#### `mineXpubFast({ xpub, width, partLeaves?, cap?, spawn?, workerUrl?, onSummit?, onProgress? })`
+**The fast genesis.** Folds the schedule in a worker pool (`foldCoordinator`
+when `spawn` is given, `foldCoordinatorInThread` otherwise) and returns the
+lean artifact **with the mine's part roots**: `{ …, root, width, partSize,
+partRoots }` — see `makeLeanArtifactFast`. Those part roots are the mine's
+answers, at no extra hashing, and they are what makes the proofs fast: the
+proof reads the upper path from them and folds only the leaf's own part.
+It makes no RPC call; the contract's `computeRoot` is not involved.
+
+The simple path is `mineFromXpub` / `mineSchedule` (the contract oracle,
+no part roots); the fast path is `mineXpubFast`.
+
 ### The lean artifact — `src/artifact.js`
 
 A schedule is stored as its derivation rather than as its list of addresses:
@@ -187,6 +199,15 @@ storage.
 Builds the lean record `{version, kind: "lean", lane, stemXpub, width, root,
 deployHeight}` from a mine's output. It checks the xpub string, that the width
 is a power of two, and that a root is present.
+
+#### `makeLeanArtifactFast({ lane?, stemXpub, width, root, partSize, partRoots })`
+**The fast-proof artifact.** The same lean record plus the mine's part roots
+(`partSize` leaves per part, `partRoots.length === width / partSize`). It
+validates them and stamps `partSize` and `partRoots` onto the record.
+`mineXpubFast` already returns this shape. The fast proofs
+(`serialProofFast`, `parallelProofFast`) need it; the simple proofs work on
+either artifact. The record grows by 32 bytes per part (~32 KB at 2²¹, 1,024
+parts).
 
 #### `leanLeafAddress(lean, i)`
 Returns address *i* of the schedule, derived from `stemXpub` in about 0.84 ms
@@ -209,7 +230,7 @@ record without `stemXpub` is rejected by `parseArtifact`.
 
 ### The serial signature — `src/sign.js`
 
-#### `serialSignPersonal(pc, cfg, log, DEVICE, artifact, birthHeight, validityWindow, buildProof?)`
+#### `serialSignPersonal(pc, cfg, log, DEVICE, artifact, deployHeight, validityWindow, buildProof?)`
 Signs a personal-sign message. `pc = { messageHex, height }`, where
 `messageHex` is the message bytes in hex without `0x`; it is hashed once with
 `keccak256`. The function runs the full sequence: anchor the artifact to the
@@ -221,11 +242,23 @@ compute the digest, sign. Returns `{blob, encoded}`.
 `DEVICE.signSerialDigest(path, digest)` returns the serialized signature;
 that is the one call the hardware or software signer has to implement.
 
-#### `serialSignTypedData(pc, cfg, log, DEVICE, artifact, birthHeight, validityWindow, buildProof?)`
+#### `serialSignTypedData(pc, cfg, log, DEVICE, artifact, deployHeight, validityWindow, buildProof?)`
 The EIP-712 version. `pc = { typedData: {types, primaryType, domain,
 message}, height }`. The function computes `TypedDataEncoder.hash(...)` and
 passes the resulting bytes32 into the same pipeline. Everything after the
 digest is identical to `serialSignPersonal`.
+
+#### `serialSignPersonalFast(pc, cfg, log, DEVICE, artifact, deployHeight, validityWindow, buildProof?)`
+**The fast signing entry**: the same arguments and the same blob as
+`serialSignPersonal`, but the proof defaults to `proofBuilderFast` — the thin
+slice when the artifact carries its `partRoots` (the fast-proof artifact from
+`mineXpubFast` / `makeLeanArtifactFast`), the whole-tree `serialProof` when it
+does not. Pass a buildProof (`makeProofBuilderFast({spawn})`) to run the
+proof on a worker pool.
+
+#### `serialSignTypedDataFast(pc, cfg, log, DEVICE, artifact, deployHeight, validityWindow, buildProof?)`
+The EIP-712 fast entry: same as `serialSignTypedData`, proof defaults to
+`proofBuilderFast`.
 
 #### `serialProof(artifact, leafIndex, {log}?)`
 The default proof builder: the slice cache's path for the leaf at `leafIndex`
@@ -233,6 +266,22 @@ The default proof builder: the slice cache's path for the leaf at `leafIndex`
 artifact type that stores the addresses maps its list up front. Returns
 `{leafIndex, siblings}` — a flat bottom-up sibling array, sealed against the
 artifact's root.
+
+This is the **simple** proof: it builds the whole slice — every part of the
+tree — because a leaf's sibling path spans the whole tree above the part
+level (the widen rule). Its cost grows with the width.
+
+#### `serialProofFast(artifact, leafIndex, {log}?)`
+**The fast proof**: the same answer as `serialProof`, bit for bit, but when
+the artifact carries its `partRoots` it builds a thin slice — the upper path
+is read from the part roots, and only the leaf's own part is folded. Falls
+back to `serialProof` when the artifact has no part roots. Cost is flat with
+width: one part (2,048 leaves).
+
+#### `proofBuilderFast(artifact, leafIndex, opts)`
+The chooser used as the default `buildProof` of the fast signing entries:
+`serialProofFast` when `artifact.partRoots` is present, `serialProof`
+otherwise.
 
 #### `makeProofBuilder(pool)`
 Turns a pool that produces proofs in parallel into a `buildProof` function for
@@ -243,13 +292,24 @@ another context or a test closure), or `{spawn, workerUrl, …}`, which runs
 `(artifact, ordinal, {emit, log}) → proof`, returning the same value as
 `serialProof`, bit for bit.
 
+This is the **simple** proof builder's pool: `parallelProof` builds every
+part of the tree (the widen rule).
+
+#### `makeProofBuilderFast(pool)`
+**The fast proof builder's pool**: same shape (`() → buildProof`), but it
+runs `parallelProofFast` — the artifact's `partRoots` feed the upper path,
+and the leaf's own part is folded k ways across workers (`pool.fineSplit`,
+clamped by `clampFineSplit(split, partSize)`). Sealed against the artifact's
+root. `pool = { spawn, workerUrl?, cap?, fineSplit?, partLeaves? }`. An
+artifact without part roots falls back to `parallelProof`.
+
 #### `serialDigestJS(height, message)`
 The digest a message key signs: `keccak256(abi.encode("SerialSigner", uint64
 height, bytes32 message))`. It must be byte-identical to the contract's
 `serialDigest`, so that the signature verifies on-chain.
 
-#### `windowOfJS(height, birthHeight, validityWindow)`
-The window that a height falls in: `(height − birthHeight) / validityWindow`,
+#### `windowOfJS(height, deployHeight, validityWindow)`
+The window that a height falls in: `(height − deployHeight) / validityWindow`,
 as BigInt division. It truncates negative values toward zero, so the caller
 must check the lower bound itself.
 
@@ -306,7 +366,7 @@ dominated the measured wall-clock at 2²¹ leaves (2,097,152) in the browser:
 - **Set `cap` to the machine.** The default is 8. On a 16-thread laptop, 16
   workers was ~2× faster than 8 (2²¹: ~175 s at cap 16 in the plugin, ~236 s
   for the earlier capped build). Pass `cap: navigator.hardwareConcurrency`
-  in a browser, or `os.cpus().length` in Node. The old MMR build shipped a
+  in a browser, or `os.cpus().length` in Node. The earlier build shipped a
   cap of 8 for renderer-memory safety (16 concurrent workers ≈ 1.9 GB); with
   the vanilla library a part is a flat list of leaf hashes, so the per-worker
   footprint is smaller and the cap is a throughput choice, not a memory wall.
@@ -341,6 +401,24 @@ stored root.
 onProgress?, onStage? }`. The widen rule applies: a leaf's sibling path spans
 the whole tree above the part level, so the slice must cover every part.
 
+This is the **simple** parallel proof — it folds every part of the tree.
+
+#### `parallelProofFast(opts)`
+**The fast parallel proof**: same output as `parallelProof`, bit for bit,
+but with `opts.partRoots` (the fast-proof artifact's part roots) the upper
+path is read, and only the leaf's own part is folded — split k ways across
+workers when `spawn` and `fineSplit` are given. With `opts.root` the path is
+sealed (`merkle_climb` lands on the stored root). Falls back to
+`parallelProof` when no part roots are passed.
+
+`opts = { xpub, width, leafIndex, partLeaves?, partRoots?, root?, fineSplit?,
+cap?, spawn?, workerUrl?, onProgress?, onStage? }`.
+
+#### `clampFineSplit(want, partSize)`
+Clamps a fine-split request to a legal geometry: a power of two dividing
+`partSize`, each sub-block at least 2 leaves. `clampFineSplit(8, 2048) === 8`,
+`clampFineSplit(3, 2048) === 2`, `clampFineSplit(4, 2) === 1`.
+
 ### Helpers — `src/helpers.js`
 
 #### `underfundCheck(provider, wallet, spentWei?)`
@@ -368,148 +446,211 @@ Tree: `merkleLeafHash(address)`, `merkleNodeHash(a, b)`,
 `merkleRoot(leafAt, width)`, `merkleProofAt(leafAt, width, leafIndex)`,
 `merkleVerify(proof, root, address)`.
 
-Slice cache: `buildPart({partIndex, partSize, leafAt})`,
-`buildSlice({from, to, partSize, leafAt, width, root})`,
-`pathInSlice(slice, leafIndex)`, `verifySlicePath(slice, leafIndex, root)`,
-`rollSlice(slice, {from, to, leafAt, width, root})`, `covers(slice, leafIndex)`.
+Slice cache: `merkle_buildPart({partIndex, partSize, leafAt, leafStart?})`,
+`merkle_buildSlice({from, to, partSize, leafAt, width, root})`,
+`merkle_pathInSlice(slice, leafIndex)`,
+`merkle_verifySlicePath(slice, leafIndex, root)`,
+`merkle_rollSlice(slice, {from, to, leafAt, width, root})`,
+`merkle_covers(slice, leafIndex)`.
 
-Fold: `foldHashes(hashes)`, `foldPartRoots(partRoots)`,
-`partSizeFor(width, want?)`, `partRanges(width, partSize)`.
+The fast slice: `merkle_buildThinSlice({…, partRoots, targetLeafIndex})` —
+the same slice with roots-only stand-ins for every part but the leaf's, and
+`merkle_fineSlice({slice, leafIndex, split, subRoots})` — the leaf's path
+when its part is folded in `split` aligned sub-blocks.
 
-## Getting a genesis root
+Fold: `merkle_foldHashes(hashes)`, `merkle_foldPartRoots(partRoots)`,
+`merkle_partSizeFor(width, want?)`, `merkle_partRanges(width, partSize)`.
+`foldPartInThread({xpub, partIndex, partSize})` folds one part in-thread and
+returns its root.
 
-The genesis mine builds the schedule from an extended key and commits its
-root on-chain. The fold calls the contract's own `computeRoot`: pass a
-provider and the oracle's address (a `SerialRootBuilder`), and the library
-handles the chunking.
+## Two pipelines: the simple one and the fast one
 
-```js
-import { JsonRpcProvider } from "ethers";
-import { mineFromXpub, xpubForLane, MESSAGE_LANE_ROOT } from "succession-library-js";
+Every stage has a simple call and a fast call. They return the same values
+(bit for bit — the tests pin it); the fast call does the same work with the
+tree **not** re-folded: the artifact carries the mine's part roots, the proof
+reads the upper path from them and folds only the leaf's own part.
 
-const provider = new JsonRpcProvider("https://rpc.sepolia.org");
-const xpub = xpubForLane(mnemonic);                       // the xpub at the lane's stem
+The convention is the `Fast` suffix: the plain name is the simple call, the
+same name + `Fast` is the fast one.
 
-const artifact = await mineFromXpub(provider, ORACLE_ADDRESS, xpub, {
-  count: 8,                                               // you decide how many keys
-  onProgress: ({ phase, done, total }) => console.log(phase, done, total),
-});
-console.log(artifact.root, artifact.width);
-```
+| pair | simple | fast |
+|---|---|---|
+| genesis | `mineFromXpub` / `mineSchedule` | `mineXpubFast` |
+| artifact | `makeLeanArtifact` | `makeLeanArtifactFast` |
+| proof (in-thread) | `serialProof` | `serialProofFast` |
+| proof (pool) | `parallelProof` | `parallelProofFast` |
+| proof builder | `makeProofBuilder` | `makeProofBuilderFast` |
+| sign (personal) | `serialSignPersonal` | `serialSignPersonalFast` |
+| sign (typed data) | `serialSignTypedData` | `serialSignTypedDataFast` |
+| default proof chooser | — (`serialProof`) | `proofBuilderFast` |
 
-`mineSchedule` does the same when you have the mnemonic rather than the xpub.
-The `root` and `width` it returns are what the deployment records on-chain
-(`initialize` / `serialRoot`); `deployHeight` is the block of the deployment.
+With the signatures and the arguments:
 
-## Storing the artifact for later signing
+| Stage | Simple | Fast |
+|---|---|---|
+| **Genesis** (xpub → artifact) | `mineFromXpub(provider, oracle, xpub, { count })` — the contract's `computeRoot` eth_call, no part roots | `mineXpubFast({ xpub, width, spawn, cap })` — a worker pool folds the parts; the artifact carries `partSize` + `partRoots` (the mine's answers) |
+| **Artifact** | `makeLeanArtifact({ stemXpub, width, root })` — ~1 KB | `makeLeanArtifactFast({ stemXpub, width, root, partSize, partRoots })` — same record + the part roots (~32 KB at 2²¹) |
+| **Proof** (in-thread) | `serialProof(artifact, leafIndex)` — builds the whole slice | `serialProofFast(artifact, leafIndex)` — thin slice: reads the part roots, folds one part |
+| **Proof** (pool) | `parallelProof({ spawn, xpub, width, leafIndex })` — folds every part in workers | `parallelProofFast({ spawn, xpub, width, leafIndex, partRoots, root, fineSplit })` — folds one part, split k ways |
+| **Proof builder** | `makeProofBuilder({ spawn, workerUrl })` | `makeProofBuilderFast({ spawn, workerUrl, fineSplit })` |
+| **Sign** (personal) | `serialSignPersonal(pc, cfg, log, DEVICE, artifact, deployHeight, validityWindow, buildProof?)` | `serialSignPersonalFast(…)` — same args, proof defaults to `proofBuilderFast` |
+| **Sign** (typed data) | `serialSignTypedData(…)` | `serialSignTypedDataFast(…)` |
+| **Default proof chooser** | — (`serialProof`) | `proofBuilderFast(artifact, leafIndex, opts)` |
 
-Store the **lean artifact**, which holds the derivation rather than the list
-of addresses. It is about 1 KB for any width, so its JSON is what you keep.
-
-```js
-import { makeLeanArtifact, serializeArtifact, parseArtifact, xpubForLane } from "succession-library-js";
-
-const lean = makeLeanArtifact({
-  lane: MESSAGE_LANE_ROOT,
-  stemXpub: xpubForLane(mnemonic),
-  width: artifact.width, root: artifact.root,
-});
-const stored = serializeArtifact(lean);                  // write this JSON
-const back = parseArtifact(stored);                      // read it back later
-```
-
-The record holds `lane`, `stemXpub`, `width`, `root` and `deployHeight`. No
-addresses are stored: `leanLeafAddress(lean, w)` derives one in about 0.84 ms
-when it is needed.
-
-## Signing a message — the serial path
+### The simple pipeline
 
 ```js
-import { serialSignPersonal, serialDigestJS, VALIDITY_WINDOW_BLOCKS } from "succession-library-js";
+import {
+  xpubForLane, mineFromXpub, makeLeanArtifact,
+  serialSignPersonal, VALIDITY_WINDOW_BLOCKS,
+} from "succession-library-js";
 
-const height = birthHeight + 2 * VALIDITY_WINDOW_BLOCKS + 1;   // window 2 is open
-const pc = { messageHex: "68656c6c6f", height };               // "hello", hex bytes, no 0x
+const xpub = xpubForLane(mnemonic);
 
-const cfg = { RPC, CHAIN_ID, WALLET, MNEMONIC };             // the wallet and its mnemonic
-const DEVICE = {                                              // the signing device
-  getAddress: async (path) => ...,
-  signSerialDigest: async (path, digest) => ...,              // signs the digest
-};
+// 1. Genesis: the contract's computeRoot folds the schedule.
+const artifact = await mineFromXpub(provider, ORACLE_ADDRESS, xpub, { count: 1024 });
 
+// 2. The lean record (~1 KB).
+const lean = makeLeanArtifact({ stemXpub: xpub, width: artifact.width, root: artifact.root });
+lean.deployHeight = DEPLOY_HEIGHT;
+
+// 3. Sign — the default proof builds the whole slice.
 const { blob, encoded } = await serialSignPersonal(
-  pc, cfg, console.log, DEVICE, lean, birthHeight, VALIDITY_WINDOW_BLOCKS);
-
-// blob = { height, serialKey, signature, leafIndex, width, siblings }
-// encoded = the ABI encoding of that struct, in the contract's order
+  { messageHex, height }, cfg, console.log, DEVICE, lean, DEPLOY_HEIGHT, VALIDITY_WINDOW_BLOCKS);
 ```
 
-`serialSignPersonal` performs every check before it asks the device to sign:
-it checks the artifact against the chain's root, checks the ceiling, derives
-the window and its key, builds the proof and computes the digest. The device
-is called only if all of them pass. The EIP-712 version is the same call:
+### The fast pipeline
 
 ```js
-const { encoded } = await serialSignTypedData(
-  { typedData: { types, primaryType, domain, message }, height },
-  cfg, console.log, DEVICE, lean, birthHeight, VALIDITY_WINDOW_BLOCKS);
+import {
+  xpubForLane, nodeWorkerSpawner, mineXpubFast, serialSignPersonalFast, VALIDITY_WINDOW_BLOCKS,
+} from "succession-library-js";
+
+const xpub = xpubForLane(mnemonic);
+const spawn = nodeWorkerSpawner(workerPath);            // Node; in a browser a Worker wrapper
+
+// 1. Genesis: a worker pool folds the parts; the artifact carries the part roots.
+const lean = await mineXpubFast({ xpub, width: 1024, spawn, cap: 8 });
+lean.deployHeight = DEPLOY_HEIGHT;
+
+// 2. Sign — the proof reads the part roots and folds only the leaf's part.
+const { blob, encoded } = await serialSignPersonalFast(
+  { messageHex, height }, cfg, console.log, DEVICE, lean, DEPLOY_HEIGHT, VALIDITY_WINDOW_BLOCKS);
 ```
 
-The last argument, `buildProof`, is where a different source of proofs can be
-supplied; the next section uses it.
-
-## Signing with workers — the parallel proof
-
-On a large schedule, the default proof builder builds the whole slice — every
-part of the tree — because a leaf's sibling path spans the whole tree above
-the part level (the widen rule). `parallelProof` builds those parts in
-worker threads instead of in the thread that is signing. The proof is the
-same as the serial one, bit for bit, and so is the resulting blob.
-
-A worker gets one message, `{xpub, partIndex, partSize}`, and answers with
-`foldRange`'s result root `{ok, root}`:
+To take the proof off the calling thread as well (the pooled fast proof):
 
 ```js
-// chunk-worker.js (browser Worker) or chunk-worker.cjs (Node worker_threads)
-const { parentPort } = require("node:worker_threads");
-parentPort.on("message", async (msg) => {
-  const { foldRange } = await import("succession-library-js");
+import { makeProofBuilderFast } from "succession-library-js";
+
+const buildProof = makeProofBuilderFast({ spawn, cap: 8, fineSplit: 8 });
+const { blob, encoded } = await serialSignPersonalFast(
+  pc, cfg, console.log, DEVICE, lean, DEPLOY_HEIGHT, VALIDITY_WINDOW_BLOCKS, buildProof);
+```
+
+### Wiring the worker pool
+
+The fast proofs and the fast genesis both call a `spawn` function you supply.
+`spawn()` returns a **worker handle**: an object with the browser `Worker`
+interface — `postMessage, onmessage, onerror, terminate` (or a subset of it:
+the library sets `onmessage`/`onerror` and calls `postMessage`, and
+`terminate` when it is done with the handle).
+
+In Node, `nodeWorkerSpawner(workerUrl)` is that function:
+
+```js
+import { nodeWorkerSpawner } from "succession-library-js";
+
+const spawn = nodeWorkerSpawner(new URL("./chunk-worker.mjs", import.meta.url));
+```
+
+In a browser, write it yourself; a `Worker` already has the interface:
+
+```js
+const spawn = async () => new Worker(new URL("./chunk-worker.js", import.meta.url), { type: "module" });
+```
+
+The worker file speaks one message, `{ id, xpub, partIndex, partSize }`, and
+answers `{ id, ok: true, root }` (or `{ id, ok: false, error }`) — one
+`foldRange` call, no other state. The same worker serves the genesis
+(`mineXpubFast`, parts of `partSize`) and the proof (`parallelProofFast`,
+sub-blocks of `partSize / fineSplit`, addressed by `partIndex` in the finer
+grid):
+
+```js
+// chunk-worker.js (browser Worker) or chunk-worker.mjs (Node worker_threads)
+import { parentPort } from "node:worker_threads";
+import { foldRange } from "succession-library-js";
+
+parentPort.on("message", async ({ id, xpub, partIndex, partSize }) => {
+  const startIdx = partIndex * partSize;
   try {
-    const startIdx = msg.partIndex * msg.partSize;
-    const r = await foldRange({ xpub: msg.xpub, startIdx, endIdx: startIdx + msg.partSize });
-    parentPort.postMessage({ id: msg.id, ok: true, root: r.root });
-  } catch (e) { parentPort.postMessage({ id: msg.id, ok: false, error: e.message }); }
+    const r = await foldRange({ xpub, startIdx, endIdx: startIdx + partSize });
+    parentPort.postMessage({ id, ok: true, root: r.root });
+  } catch (e) {
+    parentPort.postMessage({ id, ok: false, error: e.message });
+  }
 });
 ```
 
-With such a worker, pass a proof builder to the same sign call; nothing else
-changes:
+Where the `spawn` goes, stage by stage:
 
-```js
-import { nodeWorkerSpawner, makeProofBuilder, serialSignPersonal } from "succession-library-js";
+| call | pool arguments | what it spawns |
+|---|---|---|
+| `mineXpubFast({ xpub, width, spawn, cap })` | `spawn`, `cap` | one worker per part in flight (`cap` at once), terminated in a `finally` |
+| `serialSignPersonalFast(…, buildProof)` with `buildProof = makeProofBuilderFast(pool)` | `pool = { spawn, cap, fineSplit }` (browser: also `workerUrl` if your `spawn` needs it) | `min(cap, fineSplit)` workers for the leaf's part, one sub-block each, terminated after |
+| `parallelProofFast({ …, spawn, cap, fineSplit, workerUrl })` directly | the same fields inline | the same, per call |
+| `parallelProofFast({ …, fineSplit, spawn: undefined })` | none | nothing: the sub-blocks fold in-thread (the fallback) |
+| `serialSignPersonalFast(…, buildProof)` with `buildProof = makeProofBuilderFast({ spawn, cap, fineSplit })` and an artifact **without** `partRoots` | — | falls back to `parallelProof`: every part of the tree is folded in workers |
 
-const spawn = nodeWorkerSpawner(workerPath);                      // Node
-// In a browser: spawn = async () => a Worker wrapping chunkWorkerUrl as
-// {postMessage, onmessage, onerror, terminate}
+Two knobs, and the numbers behind them:
 
-const buildProof = makeProofBuilder({ spawn, workerUrl: workerPath, cap: 8 });
-const { blob, encoded } = await serialSignPersonal(
-  pc, cfg, log, DEVICE, lean, birthHeight, VALIDITY_WINDOW_BLOCKS, buildProof);
-```
+- **`cap`** — how many workers run at once. Default 8; set it to the machine
+  (`navigator.hardwareConcurrency` in a browser, `os.cpus().length` in Node).
+- **`fineSplit`** — how many sub-blocks the leaf's part is folded as. It is
+  clamped by `clampFineSplit(split, partSize)` to a power of two dividing
+  `partSize` with at least 2 leaves per sub-block; `cap` is further clamped
+  to `split`, so `fineSplit` must be ≥ `cap` to use all the workers. Measured
+  at 4,096 leaves: split 8 was the best (0.72 s vs 1.32 s in-thread), split 16
+  paid the worker startup back (1.04 s).
 
-The parallel path requires a lean artifact, because it needs the stem xpub.
-`makeProofBuilder` also accepts a function that returns a proof
-(`{proof: fn}`), for use when the workers live in another context.
-Use the parallel builder when the serial proof would take longer than a
-window.
+**Lifetime.** Today the pool is per call: `parallelProofFast` spawns its
+workers when it starts and terminates them when it returns, so each proof
+pays the worker startup and the worker's `ethers` import (~50–80 ms each).
+That is the remaining cost of the fast proof, not the fold. If you want a
+held pool across many proofs, the seam is `spawn`/`parallelProofFast`;
+the library does not keep a module-level pool, because the caller owns the
+lifetime.
+
+### Measured (same artifact, same leaf; Node, one 16-thread host)
+
+| width | parts | `serialProof` (simple) | `serialProofFast` | `parallelProofFast`, fineSplit 8 |
+|---|---|---|---|---|
+| 4,096 | 2 | 2.75 s | 1.34 s | 0.72 s |
+| 16,384 | 8 | 11.35 s | 1.40 s | — |
+| 131,072 | 64 | 85.97 s | 1.34 s | — |
+| 2,097,152 | 1,024 | ~23 min | 1.575 s | 1.066 s |
+
+The fast proof is flat with width: only the leaf's own 2,048-leaf part folds.
+The simple proof grows with the width because it builds every part.
+
+### Why the fast path is fast
+
+- **The part roots are free.** The mine already computes every part root as
+  its answer; `mineXpubFast` keeps them (`partRoots`). The upper path of a
+  proof is then array reads over those roots — the tree is not re-folded.
+- **Only the leaf's part folds** (2,048 leaves), and with `fineSplit` it is
+  split into k sub-blocks folded on k workers, their sub-roots stitched up.
+- **The seal stays the authority.** The path is still climbed
+  (`merkle_climb`) to the stored root; the part roots are derived data, never
+  trusted on their own.
 
 ### The cost of parallelism
 
-Building the parts is the only part that runs in parallel: the parts are
-folded in workers, then the path is one array walk over the built slice and a
-seal against the stored root. Starting a worker has a cost, so the pool only
-pays off above a certain width; a small schedule is cheaper built in the
-thread that is signing. The library guarantees only that the parallel result
-equals the serial one: same root, same proof.
+Building the parts is the only part that runs in parallel. Starting a worker
+has a cost, so the pool only pays off above a certain width; a small schedule
+is cheaper built in the thread that is signing. The library guarantees only
+that the fast result equals the simple one: same root, same proof.
 
 ### Two requirements for the parallel path
 
@@ -519,49 +660,9 @@ equals the serial one: same root, same proof.
    part and its alignment; a misaligned part builds a different subtree.
 2. **The widen rule.** A leaf's sibling path includes blocks above the part
    level, and those blocks can span several parts. So the slice must cover
-   every part the path needs, or `pathInSlice` throws. `parallelProof`
-   builds the whole slice, which always covers it.
-
-## A worked example: commit, prove, verify (offline)
-
-The same path without an RPC: fold the addresses into a root, build the lean
-record, and recover the signer from the digest.
-
-```js
-import { Mnemonic, HDNodeWallet, ethers } from "ethers";
-import {
-  deriveScheduleAddressesFromMnemonic, xpubForLane, MESSAGE_LANE_ROOT,
-  makeLeanArtifact, leanLeafAddress, merkleLeafHash, merkleRoot,
-  serialDigestJS, windowOfJS, VALIDITY_WINDOW_BLOCKS,
-} from "succession-library-js";
-
-const MNEMONIC = Mnemonic.fromEntropy("0x" + "11".repeat(16)).phrase;
-
-// 1. The leaves: the lane's addresses (the key list), leaf-hashed.
-const leaves = deriveScheduleAddressesFromMnemonic(MNEMONIC, 8, MESSAGE_LANE_ROOT);
-const leafAt = (i) => merkleLeafHash(leaves[i].address);
-
-// 2. Fold them (the oracle does this on-chain; here it is local).
-const W = leaves.length;                                   // a power of two
-const root = merkleRoot(leafAt, W);
-
-// 3. The lean record.
-const lean = makeLeanArtifact({ lane: MESSAGE_LANE_ROOT, stemXpub: xpubForLane(MNEMONIC), width: W, root });
-
-// 4. Sign a message at the window now open.
-const birthHeight = 1000;
-const height = birthHeight + 2 * VALIDITY_WINDOW_BLOCKS + 1;
-const window = windowOfJS(height, birthHeight, VALIDITY_WINDOW_BLOCKS);   // 2n
-const digest = serialDigestJS(height, ethers.keccak256(ethers.toUtf8Bytes("hello")));
-
-// The device signs the digest with the window's key (software stand-in).
-const rw = HDNodeWallet.fromSeed(Mnemonic.fromPhrase(MNEMONIC).computeSeed());
-const k = new ethers.SigningKey(rw.derivePath(`${MESSAGE_LANE_ROOT}${window}`).privateKey);
-const sig = k.sign(digest).serialized;
-
-// 5. The verifier's check: recover(digest) == the window's leaf address.
-ethers.recoverAddress(digest, sig) === leanLeafAddress(lean, Number(window));   // true
-```
+   every part the path needs, or `pathInSlice` throws. `parallelProof` builds
+   the whole slice, which always covers it; `parallelProofFast` reads the
+   parts' roots which cover it too.
 
 ## Licence
 

@@ -60,6 +60,42 @@ export function makeLeanArtifact({ lane = MESSAGE_LANE_ROOT, stemXpub, width, ro
   };
 }
 
+/// THE LEAN ARTIFACT WITH PART ROOTS: the same record plus the mine's
+/// per-part roots (the answers it already had in hand — zero extra hashing),
+/// which is what makes serialProofFast / parallelProofFast read the upper
+/// path instead of re-folding the tree. `partSize` is the part granularity;
+/// partRoots.length must equal width / partSize.
+///
+/// makeLeanArtifact (the plain record) is left untouched beside this.
+export function makeLeanArtifactFast({ lane = MESSAGE_LANE_ROOT, stemXpub, width, root, partSize, partRoots }) {
+  if (!stemXpub || typeof stemXpub !== "string" || !/^(xpub|tpub)/.test(stemXpub))
+    throw new Error("makeLeanArtifactFast: stemXpub required (xpub…/tpub… string)");
+  assertWidth(width);
+  if (!root || !/^0x[0-9a-fA-F]{64}$/.test(root))
+    throw new Error("makeLeanArtifactFast: root required (bytes32 hex)");
+  if (!Number.isInteger(partSize) || partSize < 1 || (partSize & (partSize - 1)) !== 0)
+    throw new Error(`makeLeanArtifactFast: partSize ${partSize} must be a power of two`);
+  if (width % partSize !== 0)
+    throw new Error(`makeLeanArtifactFast: width ${width} is not a multiple of partSize ${partSize}`);
+  if (!Array.isArray(partRoots) || partRoots.length !== width / partSize)
+    throw new Error(`makeLeanArtifactFast: partRoots length ${partRoots?.length} does not match ${width / partSize} parts`);
+  for (const h of partRoots) {
+    if (typeof h !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(h))
+      throw new Error("makeLeanArtifactFast: partRoots[] must be bytes32 hex strings");
+  }
+  return {
+    version: 1,
+    kind: "lean",
+    lane,
+    stemXpub,
+    width: Number(width),
+    root: String(root),
+    deployHeight: null, // stamped at deployment
+    partSize: Number(partSize),
+    partRoots: partRoots.map(String),
+  };
+}
+
 /// The leaf at ordinal i (0-based window index) — derived, never read from
 /// a list. THE one derivation the sign path needs. Costs ~0.84 ms.
 export function leanLeafAddress(lean, i) {
