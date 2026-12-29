@@ -15,14 +15,19 @@ import { merkle_buildPart } from "./merkle/slice.js";
 import { merkle_foldPartRoots, merkle_partSizeFor, merkle_partRanges } from "./merkle/fold.js";
 
 /// Node adapter for a worker script path.
+/// A raw worker_threads Worker is an EventEmitter, not a MessagePort:
+/// assigning `.onmessage` sets a property nothing fires. Wire the events.
 export function nodeWorkerSpawner(url) {
   return async () => {
     const { Worker } = await import("node:worker_threads");
     const w = new Worker(url);
+    let onmsg = null, onerr = null;
+    w.on("message", (data) => { if (onmsg) onmsg({ data }); });
+    w.on("error", (e) => { if (onerr) onerr({ message: e?.message || String(e) }); });
     return {
       postMessage: (m) => w.postMessage(m),
-      set onmessage(f) { w.onmessage = (ev) => f({ data: ev.data }); },
-      set onerror(f) { w.onerror = (e) => f({ message: e?.message || String(e) }); },
+      set onmessage(f) { onmsg = f; },
+      set onerror(f) { onerr = f; },
       terminate: () => w.terminate(),
     };
   };
@@ -219,30 +224,41 @@ export async function parallelProof(opts) {
     const cap = Math.max(1, Math.min(opts.cap ?? 8, ranges.length));
     parts = new Array(ranges.length);
     let next = 0;
-    const runWave = async () => {
-      const wave = [];
-      while (wave.length < cap && next < ranges.length) {
+    // A pool: cap workers, spawned once, each taking the next free part.
+    // (Not spawn-per-part: 1024 spawns at 2^21 leaves was overhead the pool
+    // removes. And yield between jobs: without the yield the worker's
+    // message loop never drains and the pool's workers run one at a time —
+    // the same two lessons foldCoordinator learned.)
+    const ask = (w, partIndex) =>
+      new Promise((resolve, reject) => {
+        const onMsg = (ev) => {
+          const d = ev.data ?? ev;
+          if (d && d.progress) return;        // ticks are not the answer
+          w.onmessage = null;
+          resolve(d);
+        };
+        w.onmessage = onMsg;
+        w.onerror = (e) => reject(new Error("chunk-worker error: " + (e.message || e)));
+        w.postMessage({ id: partIndex, xpub, partIndex, partSize });
+      });
+    const work = async (w) => {
+      for (;;) {
+        if (next >= ranges.length) return;
         const job = ranges[next++];
-        wave.push((async () => {
-          const w = await opts.spawn(opts.workerUrl);
-          const answer = await new Promise((resolve, reject) => {
-            w.onmessage = (ev) => {
-              const d = ev.data ?? ev;
-              if (d && d.progress) return;
-              resolve(d);
-            };
-            w.onerror = (e) => reject(new Error("chunk-worker error: " + (e.message || e)));
-            w.postMessage({ id: job.partIndex, xpub, partIndex: job.partIndex, partSize });
-          });
-          w.terminate?.();
-          if (!answer.ok) throw new Error(`part ${job.partIndex} failed: ${answer.error}`);
-          parts[job.partIndex] = answer.root;
-          onProgress?.(partSize, width);
-        })());
+        const answer = await ask(w, job.partIndex);
+        if (!answer.ok) throw new Error(`part ${job.partIndex} failed: ${answer.error}`);
+        parts[job.partIndex] = answer.root;
+        onProgress?.(partSize, width);
+        await new Promise((r) => setTimeout(r, 0));
       }
-      await Promise.all(wave);
     };
-    while (next < ranges.length) await runWave();
+    const pool = [];
+    for (let i = 0; i < cap; i++) pool.push(await opts.spawn(opts.workerUrl));
+    try {
+      await Promise.all(pool.map(work));
+    } finally {
+      for (const w of pool) w.terminate?.();
+    }
   } else {
     parts = ranges.map((r) => foldPartInThread({ xpub, partIndex: r.partIndex, partSize }));
     onProgress?.(width, width);
