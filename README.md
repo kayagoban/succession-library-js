@@ -664,6 +664,107 @@ that the fast result equals the simple one: same root, same proof.
    the whole slice, which always covers it; `parallelProofFast` reads the
    parts' roots which cover it too.
 
+## For phone app developers: the slice cache
+
+A phone signing a serial message on the fast path still folds **one** part
+(2,048 leaves) per proof. The slice cache removes that last fold: cache the
+parts the next few hours of windows will land in, and every sign inside
+that range needs no derivation and no hashing at all — its sibling path is
+Map lookups, its leaf hash is one double-keccak, and the seal is a 21-hash
+climb against the artifact's root.
+
+The cache is **derived data, never authority**. The artifact's `root` is
+the authority; every path is verified against it (`merkle_verifySlicePath`),
+and a stale or corrupt cache fails there loudly and never ships a bad path.
+Build the cache when you need it, and roll it forward as the windows
+advance.
+
+### What a cached slice is
+
+- a **part** is a power-of-two block of leaves (2,048 in the wallet) — a
+  perfect subtree. Part *i* covers leaves `[i*partSize, (i+1)*partSize)`.
+- a **slice** is a set of full part grids (the working set) plus
+  roots-only stand-ins for every *other* part (the artifact's `partRoots`,
+  32 bytes each — zero derivation). The stand-ins make the upper path
+  resolve without folding.
+- a path is only provable for a leaf inside a **live** part (a part whose
+  grid was built). Leaves in stand-in parts cannot be proven — the cache
+  has their root, not their leaves.
+
+### Quick start
+
+```js
+import {
+  buildSliceForWindows, rollSliceForWindows, serializeSlice, deserializeSlice,
+  sliceCoversWindow, merkle_pathInSlice, merkle_verifySlicePath,
+} from "succession-library-js";
+
+// artifact = the mined lean record (needs partSize + partRoots: mineXpubFast)
+// Cache the parts the next few hours of windows live in. Windows are 0-based
+// and inclusive; window w is leafIndex w (windowOf(height) in the contract).
+let slice = buildSliceForWindows({ artifact, fromWindow: 100, toWindow: 120 });
+
+// Persist it — plain JSON, no Maps, no closures.
+chrome.storage.local.set({ slice: serializeSlice(slice) });
+
+// On wake, revive and use it:
+slice = deserializeSlice(JSON.parse(stored));
+
+// Does the cache cover the window I need to sign in?
+if (sliceCoversWindow(slice, windowOf(height))) {
+  const p = merkle_pathInSlice(slice, windowOf(height));   // just Map lookups
+  merkle_verifySlicePath(slice, windowOf(height), artifact.root); // the seal
+  // feed p.leafDataHash + p.siblings to your blob
+}
+
+// Roll forward when the windows move past the cached range. Live parts the
+// new range still needs are kept BY REFERENCE (no re-derivation); only the
+// newly-needed parts fold.
+slice = rollSliceForWindows({ slice, artifact, fromWindow: 130, toWindow: 150 });
+```
+
+### Sizing, in windows
+
+A part holds `partSize / validityWindow` windows. At 2,048 leaves and
+4-block / 48 s windows, one part ≈ 27 hours of signing. So "the next few
+hours" almost always fits in **one part** — ~256 KiB as hex JSON — and a
+wake-up checks coverage, tops up in the background if needed, and signs at
+ECDSA-plus-lookups speed while covered. Express the range in **windows**,
+not hours: let `validityWindow` (chain-configurable) decide when a part
+runs out.
+
+### The API (exported from the barrel)
+
+| call | what it does |
+|---|---|
+| `buildSliceForWindows({ artifact, fromWindow, toWindow })` | build the cache for a window range; live grids for the range's parts, roots-only stand-ins for the rest |
+| `rollSliceForWindows({ slice, artifact, fromWindow, toWindow, leafAt? })` | extend or shift the cache — shared live parts kept by reference, only new parts fold |
+| `sliceCoversWindow(slice, windowIndex)` | `true` when the window's leaf is in a live part (provable) |
+| `serializeSlice(slice)` | plain-JSON string for storage (chrome.storage / localStorage) |
+| `deserializeSlice(obj)` | revive a stored slice |
+| `merkle_pathInSlice(slice, leafIndex)` | the proof: `{ leafIndex, leafDataHash, siblings }` — no derivation, no folding |
+| `merkle_verifySlicePath(slice, leafIndex, root)` | the seal: climb the path, compare to the stored root; throws on mismatch |
+
+### Laws (the tests pin them: `test/merkle_cache.test.js`)
+
+- **C1–C2 — same answers as no cache.** The cached path is bit-identical to
+  `serialProofFast`'s, and every leaf inside the cache proves through it.
+- **C3 — the seal.** Every cached path climbs to the artifact's root.
+- **C4 — plain JSON.** serialize → parse → deserialize leaves the paths
+  unchanged; the whole slice is strings and arrays, no class instances.
+- **C5 — rolling keeps shared parts by reference.** A roll re-derives only
+  the newly-needed part's leaves (`leafAt` call count grows by exactly one
+  part).
+- **C6 — guard rails.** Windows outside the schedule throw; a bad range
+  throws; a slice without a root refuses to seal.
+
+### Where it sits beside the fast pipeline
+
+The fast proof still works with no cache: it folds the one part the window
+lives in (split `fineSplit` ways across workers). The cache is the tier
+above — the same idea taken to its end: the artifact's `partRoots` removed
+the whole-tree fold; the slice cache removes the last part fold.
+
 ## Licence
 
 The code in this repository is released into the public domain under CC0 1.0

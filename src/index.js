@@ -51,6 +51,11 @@ export { foldRange } from "./fold-range.js";
 
 export { merkle_buildThinSlice, merkle_fineSlice } from "./merkle/slice.js";
 
+export {
+  buildSliceForWindows, rollSliceForWindows, sliceCoversWindow,
+  serializeSlice, deserializeSlice,
+} from "./merkle/cache.js";
+
 export { underfundCheck, estimateGasLimit } from "./helpers.js";
 
 export {
