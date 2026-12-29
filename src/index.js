@@ -38,6 +38,7 @@ export {
 
 export {
   serialSignPersonal, serialSignTypedData, serialSignPersonalFast, serialSignTypedDataFast,
+  serialSignPersonalCached, serialSignTypedDataCached, makeCachedProof,
   proofBuilderFast, serialDigestJS, windowOfJS,
   serialProof, serialProofFast, makeProofBuilder, makeProofBuilderFast, ceilingCheck, CEILING_REFUSAL,
 } from "./sign.js";

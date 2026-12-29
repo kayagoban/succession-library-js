@@ -8,6 +8,7 @@ import { deriveScheduleAddressesFromMnemonic } from "./lanes.js";
 import { makeProvider } from "./helpers.js";
 import { leanLeafAddress, leanLeafHashAt, anchorArtifact } from "./artifact.js";
 import { merkle_buildSlice, merkle_buildThinSlice, merkle_pathInSlice, merkle_verifySlicePath } from "./merkle/slice.js";
+import { sliceCoversWindow } from "./merkle/cache.js";
 import { merkle_leafHash as merkleLeafHash } from "./merkle/tree.js";
 import { parallelProof, parallelProofFast } from "./fold-coordinator.js";
 
@@ -325,6 +326,62 @@ export async function serialSignTypedDataFast(pc, cfg, log, DEVICE, artifact, de
   log(`typed hash: ${typedHash}`);
   return await serialSignMessageHash(typedHash, pc.height, cfg, log, DEVICE, artifact,
     deployHeight, validityWindow, buildProof);
+}
+
+/// THE CACHED PROOF — the buildProof that reads the slice cache (the phone
+/// tier: src/merkle/cache.js). The slice is the phone's working set of part
+/// grids; a window inside its live parts proves with NO derivation and NO
+/// folding — the path is array lookups and the seal is one merkle_climb
+/// against the artifact's root.
+///
+/// The slice can only prove leaves in its LIVE parts. When the window is not
+/// covered (sliceCoversWindow false — it is a stand-in part, or the slice is
+/// stale), the builder falls back to the fast proof (proofBuilderFast) so a
+/// sign never fails for want of a cache. The caller rolls or rebuilds its
+/// slice to keep the fast case the common case.
+///
+///   makeCachedProof(slice)  ->  buildProof(artifact, leafIndex)
+export function makeCachedProof(slice) {
+  return function buildCachedProof(artifact, leafIndex, opts = {}) {
+    if (!slice) return proofBuilderFast(artifact, leafIndex, opts);
+    if (!sliceCoversWindow(slice, leafIndex)) return proofBuilderFast(artifact, leafIndex, opts);
+    const p = merkle_pathInSlice(slice, leafIndex);
+    merkle_verifySlicePath(slice, leafIndex, artifact.root); // the seal
+    (opts.log || (() => {}))(`proof (cached): leaf ${p.leafIndex}, ${p.siblings.length} siblings, sealed against root`);
+    return { leafIndex: p.leafIndex, siblings: p.siblings };
+  };
+}
+
+/// Serial message signing, personal lane — THE CACHED ENTRY (CRITICAL FOR
+/// PHONE CLIENTS): same contract as serialSignPersonal (same args, same
+/// blob), but the proof reads the slice cache when it covers the window
+/// (makeCachedProof), falling back to the fast proof otherwise. On a phone
+/// this is the entry to use: the ~15–25 s sign collapses to the slice
+/// build (once per part) and then ~40 ms of lookup + ECDSA per sign.
+///
+/// A caller with a cache passes it as buildProof = makeCachedProof(slice);
+/// the slice may be a live slice or a deserialized one (deserializeSlice).
+export async function serialSignPersonalCached(pc, cfg, log, DEVICE, artifact, deployHeight,
+                                               validityWindow, slice = null, buildProof = null) {
+  if (!pc?.messageHex) throw ({ code: -32602, message: "missing message param" });
+  const messageHash = ethers.keccak256(ethers.getBytes("0x" + pc.messageHex));
+  return await serialSignMessageHash(messageHash, pc.height, cfg, log, DEVICE, artifact,
+    deployHeight, validityWindow, buildProof ?? makeCachedProof(slice));
+}
+
+/// Serial message signing, typed-data lane — THE CACHED ENTRY (CRITICAL FOR
+/// PHONE CLIENTS): same contract as serialSignTypedData, the proof reads the
+/// slice cache when it covers the window, the fast proof otherwise.
+export async function serialSignTypedDataCached(pc, cfg, log, DEVICE, artifact, deployHeight,
+                                                validityWindow, slice = null, buildProof = null) {
+  if (pc?.height == null) throw ({ code: -32602, message: "missing height param (serial signatures are height-bound)" });
+  const td = pc.typedData;
+  if (!td || !td.types || !td.domain || td.message == null)
+    throw ({ code: -32602, message: "typedData needs { types, domain, message }" });
+  const typedHash = TypedDataEncoder.hash(td.domain, td.types, td.message);
+  log(`typed hash: ${typedHash}`);
+  return await serialSignMessageHash(typedHash, pc.height, cfg, log, DEVICE, artifact,
+    deployHeight, validityWindow, buildProof ?? makeCachedProof(slice));
 }
 
 /// serialDigestJS(height, message) — the height-bound digest a message key

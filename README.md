@@ -733,6 +733,41 @@ ECDSA-plus-lookups speed while covered. Express the range in **windows**,
 not hours: let `validityWindow` (chain-configurable) decide when a part
 runs out.
 
+### Signing with the cache — critical for phone clients
+
+The two entries a phone app should call are the **cached signs**:
+
+| lane | entry |
+|---|---|
+| personal (text message) | `serialSignPersonalCached` |
+| typed data (EIP-712) | `serialSignTypedDataCached` |
+
+They are the fast entries with the proof read out of the slice cache when it
+covers the window (the path is array lookups + one climb to the root), and
+with the fast proof taking over otherwise — a stale cache never blocks a
+sign. Same blob, byte for byte, as `serialSignPersonalFast` /
+`serialSignTypedDataFast`.
+
+```js
+import { serialSignPersonalCached } from "succession-library-js";
+
+const { blob, encoded } = await serialSignPersonalCached(
+  pc, cfg, log, DEVICE, artifact, deployHeight, validityWindow,
+  slice);  // the slice from buildSliceForWindows / deserializeSlice
+```
+
+The `slice` argument is optional: pass the cache you hold (a live slice or
+a deserialized one — `deserializeSlice`); omit it and the entry falls back
+to the fast proof. `makeCachedProof(slice)` is the same logic as a
+`buildProof` if you want to hand it to the generic entries yourself.
+
+**Why this is the phone path:** one `serialSignPersonalFast` sign with no
+slice folds the window's part (~2–5 s on a phone) — the slow entry
+`serialSignPersonal` folds the whole tree (~15–25 s, measured 14–18 s on
+the 1-month bench). The cache pays that one-part fold once and then each
+sign is ~40 ms of lookup + ECDSA. On a phone, call the cached entries with
+a slice for the current part and roll it as the windows advance.
+
 ### The API (exported from the barrel)
 
 | call | what it does |
@@ -744,6 +779,9 @@ runs out.
 | `deserializeSlice(obj)` | revive a stored slice |
 | `merkle_pathInSlice(slice, leafIndex)` | the proof: `{ leafIndex, leafDataHash, siblings }` — no derivation, no folding |
 | `merkle_verifySlicePath(slice, leafIndex, root)` | the seal: climb the path, compare to the stored root; throws on mismatch |
+| **`serialSignPersonalCached(pc, cfg, log, DEVICE, artifact, deployHeight, validityWindow, slice?)`** | **critical for phone clients** — the personal-lane sign that reads the cache (falls back to the fast proof when the window isn't covered) |
+| **`serialSignTypedDataCached(pc, cfg, log, DEVICE, artifact, deployHeight, validityWindow, slice?)`** | **critical for phone clients** — the EIP-712-lane cached sign |
+| `makeCachedProof(slice)` | the cached proof as a `buildProof` (for the generic entries) |
 
 ### Laws (the tests pin them: `test/merkle_cache.test.js`)
 
