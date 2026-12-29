@@ -1,3 +1,7 @@
+// REFERENCE COPY — the MMR-era test as it stood before the vanilla migration
+// (git 5647f42). Not run by `npm test` (it is outside test/*.test.js) and it
+// imports names the vanilla library no longer exports. Kept beside the
+// vanilla tests (test/merkle_*.test.js) so the two can be read together.
 #!/usr/bin/env node
 // test/pyramid.test.js — THE COORDINATOR'S NETS. Drives the REAL
 // plugin/src/fold-coordinator.js against Node worker_threads (the spawn

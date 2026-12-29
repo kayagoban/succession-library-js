@@ -1,15 +1,16 @@
 // succession-library-js — the serial message signing pipeline: personal and
 // typed-data entry points, the shared height-bound pipeline, the digest and
 // window twins, the proof builders, and the ceiling guard.
-// Extracted from PQSidecar plugin/src/succession_library.js (Dec 26 2026).
 
 import { ethers, TypedDataEncoder } from "ethers";
 import { MESSAGE_LANE_ROOT } from "./config.js";
 import { deriveScheduleAddressesFromMnemonic } from "./lanes.js";
 import { makeProvider } from "./helpers.js";
-import { leanLeafAddress, leanLeafDataAt, anchorArtifact } from "./artifact.js";
-import { partialMountain } from "mmr-js";
-import { parallelProof } from "./fold-coordinator.js";
+import { leanLeafAddress, leanLeafHashAt, anchorArtifact } from "./artifact.js";
+import { merkle_buildSlice, merkle_buildThinSlice, merkle_pathInSlice, merkle_verifySlicePath } from "./merkle/slice.js";
+import { sliceCoversWindow } from "./merkle/cache.js";
+import { merkle_leafHash as merkleLeafHash } from "./merkle/tree.js";
+import { parallelProof, parallelProofFast } from "./fold-coordinator.js";
 
 // ============================================================================
 // serialSignTypedData — the typed-data sibling of serialSignPersonal.
@@ -50,15 +51,55 @@ export async function serialSignTypedData(pc, cfg, log, DEVICE, artifact, deploy
 /// derivation per leaf); FAT artifacts map their address list up front
 /// (the legacy shape; tests pin it). This is the default `buildProof` of
 /// serialSignPersonal, and the drop-in counterpart of parallelProof.
-export function serialProof(artifact, ordinal, { log } = {}) {
+/// The reference proof builder: the sibling path for the leaf at `leafIndex`
+/// (0-based) over the artifact's tree, built in-thread by the slice cache.
+/// LEAN artifacts get the lazy leaf-hash getter (one derivation per leaf);
+/// FAT artifacts map their address list up front (the legacy shape; tests
+/// pin it). This is the default `buildProof` of serialSignPersonal, and the
+/// drop-in counterpart of parallelProof.
+///
+/// Returns { leafIndex, siblings } — the flat bottom-up sibling array the
+/// contract's MerkleProof.merkle_verify takes, sealed against the artifact's root.
+export function serialProof(artifact, leafIndex, { log } = {}) {
   const isLean = artifact?.kind === "lean";
-  const proof = isLean
-    ? partialMountain(leanLeafDataAt(artifact), ordinal, artifact.peaks)
-    : partialMountain(artifact.addresses.map((a) =>
-        ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(["address"], [a]))),
-      ordinal, artifact.peaks);
-  log?.(`proof: leaf ${proof.leafPosition}, summit ${String(proof.summitHash).slice(0, 10)}…, ${proof.siblings.length} siblings`);
-  return proof;
+  const width = Number(artifact.width);
+  const leafAt = isLean
+    ? leanLeafHashAt(artifact)
+    : (i) => merkleLeafHash(artifact.addresses[i]);
+  // A slice wide enough for the leaf's whole sibling path is the whole width
+  // (the widen rule: upper siblings span the tree). partSize = the largest
+  // power of two dividing the width, capped at 2048.
+  const partSize = Math.min(width, 2048);
+  const slice = merkle_buildSlice({ from: 0, to: width - 1, partSize, leafAt, width, root: artifact.root });
+  const p = merkle_verifySlicePath(slice, leafIndex, artifact.root);
+  log?.(`proof: leaf ${p.leafIndex}, ${p.siblings.length} siblings, sealed against root`);
+  return { leafIndex: p.leafIndex, siblings: p.siblings };
+}
+
+/// THE FAST PROOF (the thin slice): same inputs, same output as serialProof,
+/// but when the artifact carries the mine's part roots (artifact.partRoots)
+/// the upper path reads them and only the leaf's own part is folded — the
+/// whole tree is NOT re-derived. An artifact without partRoots falls back to
+/// serialProof's whole-tree slice.
+///
+/// The seal is the same: merkle_verifySlicePath climbs to artifact.root.
+export function serialProofFast(artifact, leafIndex, { log } = {}) {
+  const partRoots = Array.isArray(artifact?.partRoots) ? artifact.partRoots : null;
+  if (!partRoots) return serialProof(artifact, leafIndex, { log });
+  const isLean = artifact?.kind === "lean";
+  const width = Number(artifact.width);
+  const leafAt = isLean
+    ? leanLeafHashAt(artifact)
+    : (i) => merkleLeafHash(artifact.addresses[i]);
+  // the artifact's own part granularity (partRoots.length === width/partSize)
+  const partSize = artifact.partSize ?? Math.min(width, 2048);
+  const slice = merkle_buildThinSlice({
+    from: 0, to: width - 1, partSize, leafAt, width, root: artifact.root,
+    partRoots, targetLeafIndex: leafIndex,
+  });
+  const p = merkle_verifySlicePath(slice, leafIndex, artifact.root);
+  log?.(`proof (thin): leaf ${p.leafIndex}, ${p.siblings.length} siblings, sealed against root`);
+  return { leafIndex: p.leafIndex, siblings: p.siblings };
 }
 
 /// Wrap a parallel proof pool as a `buildProof` for serialSignPersonal.
@@ -67,27 +108,51 @@ export function serialProof(artifact, ordinal, { log } = {}) {
 ///                                   (the offscreen handler, the nets' closure)
 ///   { spawn, workerUrl, ...opts }  — a local pool (parallelProof's own options:
 ///                                   subSize?, subsPerMountain?, cap?)
-/// The returned (artifact, ordinal, { emit }) reads the artifact's stem xpub,
-/// width, peaks and stored sub-summits, and returns the same proof shape
-/// serialProof does, bit-for-bit (P1–P3). Lean artifacts only: parallelProof
-/// consumes the stem xpub, which a fat artifact does not carry.
+/// The returned (artifact, leafIndex, { emit }) reads the artifact's stem xpub
+/// and width, and returns the same proof shape serialProof does (the slice
+/// path {leafIndex, siblings}, sealed against artifact.root). Lean artifacts
+/// only: parallelProof consumes the stem xpub, which a fat artifact does not
+/// carry.
 export function makeProofBuilder(pool) {
   if (!pool) throw new Error("makeProofBuilder: pool required ({ proof } | { spawn, workerUrl, ... })");
   if (!pool.proof && !(pool.spawn && pool.workerUrl))
     throw new Error("makeProofBuilder: source 'proof' or { spawn, workerUrl } required");
-  return async function buildProof(artifact, ordinal, { emit, log } = {}) {
+  return async function buildProof(artifact, leafIndex, { emit, log } = {}) {
     if (artifact?.kind !== "lean") throw new Error("parallelProof needs a lean artifact (stem xpub)");
     const args = {
-      xpub: artifact.stemXpub, width: Number(artifact.width), ordinal,
-      peaks: artifact.peaks,
+      xpub: artifact.stemXpub, width: Number(artifact.width), leafIndex,
       subSize: pool.subSize, subsPerMountain: pool.subsPerMountain, cap: pool.cap,
-      subSummits: artifact.subSummits ?? null,
       onProgress: emit ? (done, total) => emit(done, total) : undefined,
     };
     const proof = pool.proof
       ? await pool.proof(args)
       : await parallelProof({ spawn: pool.spawn, workerUrl: pool.workerUrl, ...args });
-    log?.(`proof (parallel): leaf ${proof.leafPosition}, summit ${String(proof.summitHash).slice(0, 10)}…, ${proof.siblings.length} siblings`);
+    log?.(`proof (parallel): leaf ${proof.leafIndex}, ${proof.siblings.length} siblings`);
+    return proof;
+  };
+}
+
+/// THE FAST PROOF BUILDER — makeProofBuilder's counterpart for the fast
+/// path, for callers with a worker pool. The artifact's part roots (the
+/// fast-proof artifact: mineXpubFast / makeLeanArtifactFast) let the
+/// proof read the upper path and fold only the leaf's part, split k ways
+/// (pool.fineSplit, clamped by clampFineSplit). Sealed against the
+/// artifact's root. An artifact without partRoots falls back to
+/// parallelProof (the whole-tree fan-out).
+///
+///   pool: { spawn, workerUrl?, cap?, fineSplit?, partLeaves?, onStage? }
+export function makeProofBuilderFast(pool) {
+  if (!pool || !pool.spawn) throw new Error("makeProofBuilderFast: pool { spawn, … } required");
+  return async function buildProofFast(artifact, leafIndex, { emit, log } = {}) {
+    if (artifact?.kind !== "lean") throw new Error("parallelProofFast needs a lean artifact (stem xpub)");
+    const proof = await parallelProofFast({
+      xpub: artifact.stemXpub, width: Number(artifact.width), leafIndex,
+      partLeaves: pool.partLeaves ?? artifact.partSize, partRoots: artifact.partRoots,
+      root: artifact.root, fineSplit: pool.fineSplit, cap: pool.cap,
+      spawn: pool.spawn, workerUrl: pool.workerUrl,
+      onProgress: emit ? (done, total) => emit(done, total) : undefined,
+    });
+    log?.(`proof (fast): leaf ${proof.leafIndex}, ${proof.siblings.length} siblings`);
     return proof;
   };
 }
@@ -112,19 +177,17 @@ async function serialSignMessageHash(messageHash, height, cfg, log, DEVICE, arti
   const emit = (phase, done, total) => { try { progress({ phase, done, total }); } catch { /* a listener never breaks signing */ } };
   emit("anchor");
 
-  // THE LEAN GATE (Dec 22): the artifact may be FAT (addresses[] carried;
-  // the pre-lean shape, readable for migration) or LEAN (stemXpub carried;
-  // everything derived on demand). Both prove identically; the storage
-  // story differs. A lean artifact is ALSO chain-anchored here —
-  // peakBagging(width, peaks) must equal the live serialRoot — because
-  // without a stored list, the chain commitment is the artifact's only
-  // integrity witness.
+  // The artifact may be FAT (addresses[] carried) or LEAN (stemXpub
+  // carried; everything derived on demand). Both prove identically; the
+  // storage story differs. A lean artifact is also chain-anchored here —
+  // its root must equal the live serialRoot — because without a stored
+  // list, the chain commitment is the artifact's only integrity witness.
   const isLean = artifact?.kind === "lean";
   if (isLean) {
-    if (!artifact?.stemXpub || !artifact?.peaks) throw ({ code: -32602, message: "lean artifact missing stemXpub/peaks (cannot prove window membership)" });
+    if (!artifact?.stemXpub || !artifact?.root) throw ({ code: -32602, message: "lean artifact missing stemXpub/root (cannot prove window membership)" });
     await anchorArtifact(provider, cfg.WALLET, artifact);
-    log(`lean artifact anchored: width ${artifact.width}, peaks ${artifact.peaks.length} bag to the live root ✓`);
-  } else if (!artifact?.addresses?.length || !artifact?.peaks) {
+    log(`lean artifact anchored: width ${artifact.width}, root matches the live serialRoot ✓`);
+  } else if (!artifact?.addresses?.length) {
     throw ({ code: -32602, message: "schedule artifact missing (cannot prove window membership)" });
   }
   if (deployHeight == null) throw ({ code: -32602, message: "deployHeight required (window math is anchored at deployment)" });
@@ -174,14 +237,16 @@ async function serialSignMessageHash(messageHash, height, cfg, log, DEVICE, arti
     log(`serialKey: ${committedKey} (window ${window}, artifact=derivation ✓)`);
   }
 
-  // -- Step 4: the partial proof (the builder does the math) ---------------
+  // -- Step 4: the proof (the builder does the math) -----------------------
   // The proof comes from the `buildProof` argument — default serialProof
   // (the in-thread reference), parallelProof wrapped by makeProofBuilder
   // when the caller has a pool. One call, one job; the choice was the
   // caller's, not this function's.
-  const ordinal = Number(window) + 1;
+  //
+  // the leaf is named by its 0-based leafIndex: window w <-> leafIndex w
+  const leafIndex = Number(window);
   emit("proof");
-  const proof = await buildProof(artifact, ordinal, {
+  const proof = await buildProof(artifact, leafIndex, {
     emit: (done, total) => emit("proof", done, total),
     log,
   });
@@ -201,16 +266,15 @@ async function serialSignMessageHash(messageHash, height, cfg, log, DEVICE, arti
     height,
     serialKey: committedKey,
     signature: sig,
-    leafNode: proof.leafPosition,
+    leafIndex,
     width: isLean ? Number(artifact.width) : artifact.width,
     siblings: proof.siblings,
-    peaks: artifact.peaks,
   };
   const abiEnc = new ethers.AbiCoder();
   const encoded = abiEnc.encode(
-    ["uint64", "address", "bytes", "uint256", "uint256", "bytes32[]", "bytes32[]"],
-    [blob.height, blob.serialKey, blob.signature, blob.leafNode, blob.width, blob.siblings, blob.peaks]);
-  log(`blob assembled: width ${blob.width}, leafNode ${blob.leafNode}`);
+    ["uint64", "address", "bytes", "uint256", "uint256", "bytes32[]"],
+    [blob.height, blob.serialKey, blob.signature, blob.leafIndex, blob.width, blob.siblings]);
+  log(`blob assembled: width ${blob.width}, leafIndex ${blob.leafIndex}`);
   return { blob, encoded };
 }
 
@@ -224,6 +288,100 @@ export async function serialSignPersonal(pc, cfg, log, DEVICE, artifact, deployH
   const messageHash = ethers.keccak256(ethers.getBytes("0x" + pc.messageHex));
   return await serialSignMessageHash(messageHash, pc.height, cfg, log, DEVICE, artifact,
     deployHeight, validityWindow, buildProof);
+}
+
+/// THE FAST PROOF CHOOSER — the buildProof a fast signing entry defaults to:
+/// serialProofFast when the artifact carries its part roots (the fast-proof
+/// artifact: mineXpubFast / makeLeanArtifactFast), serialProof otherwise
+/// (an artifact without part roots still signs — the slow reference path).
+export function proofBuilderFast(artifact, leafIndex, opts) {
+  return Array.isArray(artifact?.partRoots)
+    ? serialProofFast(artifact, leafIndex, opts)
+    : serialProof(artifact, leafIndex, opts);
+}
+
+/// Serial message signing, personal lane — THE FAST ENTRY: same contract as
+/// serialSignPersonal (same args, same blob), but the proof defaults to the
+/// fast path (proofBuilderFast: the thin slice when the artifact carries the
+/// part roots, serialProof when it does not). A caller with a worker pool
+/// passes a buildProof (makeProofBuilder / parallelProofFast wrapped) to
+/// take the proof off the calling thread.
+export async function serialSignPersonalFast(pc, cfg, log, DEVICE, artifact, deployHeight,
+                                            validityWindow, buildProof = proofBuilderFast) {
+  if (!pc?.messageHex) throw ({ code: -32602, message: "missing message param" });
+  const messageHash = ethers.keccak256(ethers.getBytes("0x" + pc.messageHex));
+  return await serialSignMessageHash(messageHash, pc.height, cfg, log, DEVICE, artifact,
+    deployHeight, validityWindow, buildProof);
+}
+
+/// Serial message signing, typed-data lane — THE FAST ENTRY: same contract
+/// as serialSignTypedData, the proof defaults to proofBuilderFast.
+export async function serialSignTypedDataFast(pc, cfg, log, DEVICE, artifact, deployHeight,
+                                              validityWindow, buildProof = proofBuilderFast) {
+  if (pc?.height == null) throw ({ code: -32602, message: "missing height param (serial signatures are height-bound)" });
+  const td = pc.typedData;
+  if (!td || !td.types || !td.domain || td.message == null)
+    throw ({ code: -32602, message: "typedData needs { types, domain, message }" });
+  const typedHash = TypedDataEncoder.hash(td.domain, td.types, td.message);
+  log(`typed hash: ${typedHash}`);
+  return await serialSignMessageHash(typedHash, pc.height, cfg, log, DEVICE, artifact,
+    deployHeight, validityWindow, buildProof);
+}
+
+/// THE CACHED PROOF — the buildProof that reads the slice cache (the phone
+/// tier: src/merkle/cache.js). The slice is the phone's working set of part
+/// grids; a window inside its live parts proves with NO derivation and NO
+/// folding — the path is array lookups and the seal is one merkle_climb
+/// against the artifact's root.
+///
+/// The slice can only prove leaves in its LIVE parts. When the window is not
+/// covered (sliceCoversWindow false — it is a stand-in part, or the slice is
+/// stale), the builder falls back to the fast proof (proofBuilderFast) so a
+/// sign never fails for want of a cache. The caller rolls or rebuilds its
+/// slice to keep the fast case the common case.
+///
+///   makeCachedProof(slice)  ->  buildProof(artifact, leafIndex)
+export function makeCachedProof(slice) {
+  return function buildCachedProof(artifact, leafIndex, opts = {}) {
+    if (!slice) return proofBuilderFast(artifact, leafIndex, opts);
+    if (!sliceCoversWindow(slice, leafIndex)) return proofBuilderFast(artifact, leafIndex, opts);
+    const p = merkle_pathInSlice(slice, leafIndex);
+    merkle_verifySlicePath(slice, leafIndex, artifact.root); // the seal
+    (opts.log || (() => {}))(`proof (cached): leaf ${p.leafIndex}, ${p.siblings.length} siblings, sealed against root`);
+    return { leafIndex: p.leafIndex, siblings: p.siblings };
+  };
+}
+
+/// Serial message signing, personal lane — THE CACHED ENTRY (CRITICAL FOR
+/// PHONE CLIENTS): same contract as serialSignPersonal (same args, same
+/// blob), but the proof reads the slice cache when it covers the window
+/// (makeCachedProof), falling back to the fast proof otherwise. On a phone
+/// this is the entry to use: the ~15–25 s sign collapses to the slice
+/// build (once per part) and then ~40 ms of lookup + ECDSA per sign.
+///
+/// A caller with a cache passes it as buildProof = makeCachedProof(slice);
+/// the slice may be a live slice or a deserialized one (deserializeSlice).
+export async function serialSignPersonalCached(pc, cfg, log, DEVICE, artifact, deployHeight,
+                                               validityWindow, slice = null, buildProof = null) {
+  if (!pc?.messageHex) throw ({ code: -32602, message: "missing message param" });
+  const messageHash = ethers.keccak256(ethers.getBytes("0x" + pc.messageHex));
+  return await serialSignMessageHash(messageHash, pc.height, cfg, log, DEVICE, artifact,
+    deployHeight, validityWindow, buildProof ?? makeCachedProof(slice));
+}
+
+/// Serial message signing, typed-data lane — THE CACHED ENTRY (CRITICAL FOR
+/// PHONE CLIENTS): same contract as serialSignTypedData, the proof reads the
+/// slice cache when it covers the window, the fast proof otherwise.
+export async function serialSignTypedDataCached(pc, cfg, log, DEVICE, artifact, deployHeight,
+                                                validityWindow, slice = null, buildProof = null) {
+  if (pc?.height == null) throw ({ code: -32602, message: "missing height param (serial signatures are height-bound)" });
+  const td = pc.typedData;
+  if (!td || !td.types || !td.domain || td.message == null)
+    throw ({ code: -32602, message: "typedData needs { types, domain, message }" });
+  const typedHash = TypedDataEncoder.hash(td.domain, td.types, td.message);
+  log(`typed hash: ${typedHash}`);
+  return await serialSignMessageHash(typedHash, pc.height, cfg, log, DEVICE, artifact,
+    deployHeight, validityWindow, buildProof ?? makeCachedProof(slice));
 }
 
 /// serialDigestJS(height, message) — the height-bound digest a message key

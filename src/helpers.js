@@ -1,15 +1,14 @@
 // succession-library-js — the small chain helpers that ship with the sign
 // path: the underfunding check and the gas estimator.
-// Extracted from PQSidecar plugin/src/succession_library.js (Dec 26 2026).
 
 import { ethers, JsonRpcProvider } from "ethers";
 
-// ---- underfunding check (-designed warnings, Dec 14 2026) -------
+// ---- underfunding check -------
 // Shared by the confirm window's pre-warning and the harness (one source of
-// truth — never a copy). Chain values only: stipend read from the contract
-// (keccak selector, never typed), gas estimated as the crown pays it (the
-// wallet guards msg.sender, so zero-address estimation reverts — verified
-// on-chain Dec 15). Returns the numbers; the caller renders the policy.
+// truth). Chain values only: stipend read from the contract (keccak selector,
+// never typed), gas estimated as the crown pays it (the wallet guards
+// msg.sender, so zero-address estimation reverts). Returns the numbers; the
+// caller renders the policy.
 export async function underfundCheck(provider, wallet, spentWei = 0n) {
   const enc = (sig) => new ethers.Interface(["function stipend() view returns (uint256)"]).encodeFunctionData(sig, []);
   const stipendWei = BigInt(await provider.call({ to: wallet, data: enc("stipend") }));
@@ -36,7 +35,6 @@ export async function underfundCheck(provider, wallet, spentWei = 0n) {
 }
 
 /// Estimate the gas limit with +30% headroom, falling back to a safe default.
-/// "estimate never hand-roll" (project ruling).
 export async function estimateGasLimit(provider, txish, log, fallback = 300000n) {
   try {
     const est = await provider.estimateGas({
