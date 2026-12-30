@@ -10,8 +10,9 @@ export const DEFAULT_CHUNK = 6;
 
 /// The message lane: the first SIX primes distinguish it from the
 /// crown/signer lane, whose stem m/44'/60'/235711' (five primes) owns the
-/// money path. Message leaves live at m/44'/60'/23571113'/0/<index>.
-export const MESSAGE_LANE_ROOT = "m/44'/60'/23571113'/0/";
+/// money path. Message leaves live at m/44'/60'/23571113'/0'/0/<height>,
+/// where <height> is the window's opening block (windowStart(i)).
+export const MESSAGE_LANE_ROOT = "m/44'/60'/23571113'/0'/0/";
 
 // ---------------------------------------------------------------------------
 // RELEASE CONFIGURATION — the numbers a deployment inscribes, declared as one

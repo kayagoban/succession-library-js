@@ -33,16 +33,18 @@ import { merkle_partSizeFor, merkle_partRanges } from "../src/merkle/fold.js";
 const MNEMONIC = Mnemonic.fromEntropy("0x" + "11".repeat(16)).phrase;
 const XPUB = xpubForLane(MNEMONIC);
 const WIDTH = 64;
+const ORIGIN = 1000;
 const PART = 16;
 const VW = VALIDITY_WINDOW_BLOCKS;
 
 const addressesOf = (xpub, n) => {
-  const fam = HDNodeWallet.fromExtendedKey(xpub).deriveChild(0);
-  return Array.from({ length: n }, (_, i) => fam.deriveChild(i).address);
+  const stem = HDNodeWallet.fromExtendedKey(xpub);
+  const fam = stem.deriveChild(0);
+  return Array.from({ length: n }, (_, i) => fam.deriveChild(ORIGIN + i * VW).address);
 };
 
 test("V9: mineXpubFast — the lean artifact carries the mine's part roots, root == OZ root", async () => {
-  const a = await mineXpubFast({ xpub: XPUB, width: WIDTH, partLeaves: PART });
+  const a = await mineXpubFast({ xpub: XPUB, width: WIDTH, partLeaves: PART, scheduleOrigin: ORIGIN, validityWindow: VW });
   assert.equal(a.kind, "lean");
   assert.equal(a.width, WIDTH);
   assert.equal(a.partSize, PART);
@@ -53,7 +55,7 @@ test("V9: mineXpubFast — the lean artifact carries the mine's part roots, root
 });
 
 test("V10: serialProofFast equals serialProof bit-for-bit, and reads the part roots (only the leaf's part folds)", async () => {
-  const a = await mineXpubFast({ xpub: XPUB, width: WIDTH, partLeaves: PART });
+  const a = await mineXpubFast({ xpub: XPUB, width: WIDTH, partLeaves: PART, scheduleOrigin: ORIGIN, validityWindow: VW });
   for (const leaf of [0, 1, 7, 15, 16, 33, WIDTH - 1]) {
     const slow = serialProof(a, leaf);
     const fast = serialProofFast(a, leaf);
@@ -63,10 +65,11 @@ test("V10: serialProofFast equals serialProof bit-for-bit, and reads the part ro
 });
 
 test("V11: merkle_fineSlice at split 2/4/8 equals the unsplit path; clampFineSplit clamps to legal geometry", async () => {
-  const a = await mineXpubFast({ xpub: XPUB, width: WIDTH, partLeaves: PART });
-  const fam = HDNodeWallet.fromExtendedKey(XPUB).deriveChild(0);
+  const a = await mineXpubFast({ xpub: XPUB, width: WIDTH, partLeaves: PART, scheduleOrigin: ORIGIN, validityWindow: VW });
+  const stem = HDNodeWallet.fromExtendedKey(XPUB);
   const { merkle_leafHash } = await import("../src/merkle/tree.js");
-  const leafAt = (i) => merkle_leafHash(fam.deriveChild(i).address);
+  const fam = stem.deriveChild(0);
+  const leafAt = (i) => merkle_leafHash(fam.deriveChild(ORIGIN + i * VW).address);
   const leafIndex = 33;
   const partSize = PART;
   const slice = merkle_buildThinSlice({ from: 0, to: WIDTH - 1, partSize, leafAt, width: WIDTH, root: a.root, partRoots: a.partRoots, targetLeafIndex: leafIndex });
@@ -93,7 +96,7 @@ test("V11: merkle_fineSlice at split 2/4/8 equals the unsplit path; clampFineSpl
 });
 
 test("V12: serialSignPersonalFast produces the same blob as serialSignPersonal", async () => {
-  const a = await mineXpubFast({ xpub: XPUB, width: WIDTH, partLeaves: PART });
+  const a = await mineXpubFast({ xpub: XPUB, width: WIDTH, partLeaves: PART, scheduleOrigin: ORIGIN, validityWindow: VW });
   a.deployHeight = 1000;
   const leafKey = HDNodeWallet.fromPhrase(MNEMONIC, undefined, `${MESSAGE_LANE_ROOT}0/0`);
   const DEVICE = { signSerialDigest: async (path, digest) => await leafKey.signMessage(digest) };

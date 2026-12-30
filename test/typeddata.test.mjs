@@ -10,7 +10,7 @@ const XPUB = xpubForLane(MNEMONIC);
 const WIDTH = 64, PART = 16, DEPLOY = 1000, VW = VALIDITY_WINDOW_BLOCKS;
 const HEIGHT = DEPLOY + 2 * VW + 1;
 
-const a = await mineXpubFast({ xpub: XPUB, width: WIDTH, partLeaves: PART });
+const a = await mineXpubFast({ xpub: XPUB, width: WIDTH, partLeaves: PART, scheduleOrigin: DEPLOY, validityWindow: VW });
 a.deployHeight = DEPLOY;
 const iface = new ethers.Interface(["function serialRoot() view returns (bytes32)", "function maxHeightAhead() view returns (uint64)"]);
 const provider = {

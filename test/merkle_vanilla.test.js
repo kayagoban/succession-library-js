@@ -32,16 +32,18 @@ import { merkle_verify as merkleVerify } from "../src/merkle/tree.js";
 const MNEMONIC = Mnemonic.fromEntropy("0x" + "11".repeat(16)).phrase;
 const XPUB = xpubForLane(MNEMONIC);
 const WIDTH = 8; // a power of two
+const ORIGIN = 1000; // the schedule begins here (== BIRTH_HEIGHT); leaf i = ORIGIN + i*VW
 const BIRTH_HEIGHT = 1000;
 const VW = VALIDITY_WINDOW_BLOCKS;
 
 const addressesOf = (xpub, n) => {
-  const fam = HDNodeWallet.fromExtendedKey(xpub).deriveChild(0);
-  return Array.from({ length: n }, (_, i) => fam.deriveChild(i).address);
+  const stem = HDNodeWallet.fromExtendedKey(xpub);
+  const fam = stem.deriveChild(0);
+  return Array.from({ length: n }, (_, i) => fam.deriveChild(ORIGIN + i * VW).address);
 };
 
 test("V1: the mine — foldCoordinatorInThread's root equals the OZ tree root", () => {
-  const r = foldCoordinatorInThread({ xpub: XPUB, width: WIDTH, partLeaves: WIDTH });
+  const r = foldCoordinatorInThread({ xpub: XPUB, width: WIDTH, partLeaves: WIDTH, scheduleOrigin: ORIGIN, validityWindow: VW });
   const addrs = addressesOf(XPUB, WIDTH);
   const oz = StandardMerkleTree.of(addrs.map((a) => [a]), ["address"], { sortLeaves: false });
   assert.equal(r.root, oz.root);
@@ -49,8 +51,8 @@ test("V1: the mine — foldCoordinatorInThread's root equals the OZ tree root", 
 });
 
 test("V2: the artifact — root/width, no peaks; width must be a power of two, not 0", () => {
-  const r = foldCoordinatorInThread({ xpub: XPUB, width: WIDTH, partLeaves: WIDTH });
-  const lean = makeLeanArtifact({ stemXpub: XPUB, width: WIDTH, root: r.root });
+  const r = foldCoordinatorInThread({ xpub: XPUB, width: WIDTH, partLeaves: WIDTH, scheduleOrigin: ORIGIN, validityWindow: VW });
+  const lean = makeLeanArtifact({ stemXpub: XPUB, width: WIDTH, root: r.root, scheduleOrigin: ORIGIN, validityWindow: VW });
   assert.equal(lean.width, WIDTH);
   assert.equal(lean.root, r.root);
   assert.equal("peaks" in lean, false);
@@ -59,8 +61,8 @@ test("V2: the artifact — root/width, no peaks; width must be a power of two, n
 });
 
 test("V3: the proof — serialProof is the slice path sealed against the root", () => {
-  const r = foldCoordinatorInThread({ xpub: XPUB, width: WIDTH, partLeaves: WIDTH });
-  const lean = makeLeanArtifact({ stemXpub: XPUB, width: WIDTH, root: r.root });
+  const r = foldCoordinatorInThread({ xpub: XPUB, width: WIDTH, partLeaves: WIDTH, scheduleOrigin: ORIGIN, validityWindow: VW });
+  const lean = makeLeanArtifact({ stemXpub: XPUB, width: WIDTH, root: r.root, scheduleOrigin: ORIGIN, validityWindow: VW });
   const addrs = addressesOf(XPUB, WIDTH);
   const oz = StandardMerkleTree.of(addrs.map((a) => [a]), ["address"], { sortLeaves: false });
   for (const leafIndex of [0, 1, 3, WIDTH - 1]) {
@@ -73,8 +75,8 @@ test("V3: the proof — serialProof is the slice path sealed against the root", 
 });
 
 test("V4: the blob — leafIndex 0-based, no peaks, ABI in the contract's order", async () => {
-  const r = foldCoordinatorInThread({ xpub: XPUB, width: WIDTH, partLeaves: WIDTH });
-  const lean = makeLeanArtifact({ stemXpub: XPUB, width: WIDTH, root: r.root });
+  const r = foldCoordinatorInThread({ xpub: XPUB, width: WIDTH, partLeaves: WIDTH, scheduleOrigin: ORIGIN, validityWindow: VW });
+  const lean = makeLeanArtifact({ stemXpub: XPUB, width: WIDTH, root: r.root, scheduleOrigin: ORIGIN, validityWindow: VW });
   const addrs = addressesOf(XPUB, WIDTH);
 
   // window 2 → leafIndex 2 (0-based)
@@ -105,8 +107,8 @@ test("V4: the blob — leafIndex 0-based, no peaks, ABI in the contract's order"
 });
 
 test("V5: the anchor refuses a root that is not the live serialRoot", async () => {
-  const r = foldCoordinatorInThread({ xpub: XPUB, width: WIDTH, partLeaves: WIDTH });
-  const lean = makeLeanArtifact({ stemXpub: XPUB, width: WIDTH, root: r.root });
+  const r = foldCoordinatorInThread({ xpub: XPUB, width: WIDTH, partLeaves: WIDTH, scheduleOrigin: ORIGIN, validityWindow: VW });
+  const lean = makeLeanArtifact({ stemXpub: XPUB, width: WIDTH, root: r.root, scheduleOrigin: ORIGIN, validityWindow: VW });
   const live = r.root;
   const provider = {
     call: async () => ethers.AbiCoder.defaultAbiCoder().encode(["bytes32"], [live]),
@@ -117,13 +119,14 @@ test("V5: the anchor refuses a root that is not the live serialRoot", async () =
   const bad = makeLeanArtifact({
     stemXpub: XPUB, width: WIDTH,
     root: "0x" + "00".repeat(32),
+    scheduleOrigin: ORIGIN, validityWindow: VW,
   });
   await assert.rejects(() => anchorArtifact(provider, "0x" + "22".repeat(20), bad), /not anchored/);
 });
 
 test("V6: signature verifies — recover(digest) == the window's serialKey", async () => {
-  const r = foldCoordinatorInThread({ xpub: XPUB, width: WIDTH, partLeaves: WIDTH });
-  const lean = makeLeanArtifact({ stemXpub: XPUB, width: WIDTH, root: r.root });
+  const r = foldCoordinatorInThread({ xpub: XPUB, width: WIDTH, partLeaves: WIDTH, scheduleOrigin: ORIGIN, validityWindow: VW });
+  const lean = makeLeanArtifact({ stemXpub: XPUB, width: WIDTH, root: r.root, scheduleOrigin: ORIGIN, validityWindow: VW });
   const height = BIRTH_HEIGHT + 2 * VW + 1;
   const provider = makeShimProvider({ blockNumber: height, maxAhead: 1000, serialRoot: r.root });
   const cfg = { provider, WALLET: "0x" + "22".repeat(20), CHAIN_ID: 1, MNEMONIC, onProgress: () => {} };
@@ -139,8 +142,8 @@ test("V6: signature verifies — recover(digest) == the window's serialKey", asy
 // ---- helpers ---------------------------------------------------------------
 
 function leanLeafAddressLower(lean, i) {
-  const fam = HDNodeWallet.fromExtendedKey(lean.stemXpub).deriveChild(0);
-  return fam.deriveChild(i).address.toLowerCase();
+  const stem = HDNodeWallet.fromExtendedKey(lean.stemXpub);
+  return stem.deriveChild(0).deriveChild(ORIGIN + i * VW).address.toLowerCase();
 }
 
 function makeMockDevice() {
@@ -178,9 +181,10 @@ const fakeSpawn = async () => {
   let onmessage = null;
   return {
     postMessage: (job) => {
-      const fam = HDNodeWallet.fromExtendedKey(job.xpub).deriveChild(0);
+      const stem = HDNodeWallet.fromExtendedKey(job.xpub);
       let level = [];
-      for (let i = job.startIdx; i < job.endIdx; i++) level.push(merkleLeafHash(fam.deriveChild(i).address));
+      const fam = stem.deriveChild(0);
+      for (let i = job.startIdx; i < job.endIdx; i++) level.push(merkleLeafHash(fam.deriveChild(job.scheduleOrigin + i * job.validityWindow).address));
       while (level.length > 1) {
         const next = new Array(level.length / 2);
         for (let i = 0; i < level.length; i += 2) next[i / 2] = merkleNodeHash(level[i], level[i + 1]);
@@ -197,8 +201,8 @@ const fakeSpawn = async () => {
 test("V7: foldCoordinatorSMP gives the same root as the part fan", async () => {
   const { foldCoordinatorSMP } = await import("../src/fold-coordinator.js");
   const W = 32;
-  const part = foldCoordinatorInThread({ xpub: XPUB, width: W, partLeaves: 8 });
-  const smp = await foldCoordinatorSMP({ xpub: XPUB, width: W, partLeaves: 8, subSize: 4, cap: 4, spawn: fakeSpawn });
+  const part = foldCoordinatorInThread({ xpub: XPUB, width: W, partLeaves: 8, scheduleOrigin: ORIGIN, validityWindow: VW });
+  const smp = await foldCoordinatorSMP({ xpub: XPUB, width: W, partLeaves: 8, subSize: 4, cap: 4, spawn: fakeSpawn, scheduleOrigin: ORIGIN, validityWindow: VW });
   assert.equal(smp.root, part.root);
   assert.equal(smp.subRoots.length, W / 4);
   assert.equal(smp.partRoots.length, W / 8);
@@ -218,10 +222,11 @@ const partSpawn = async () => {
   return {
     postMessage: (job) => {
       counting = false;                       // a worker's derivations are not the main thread's
-      const fam = HDNodeWallet.fromExtendedKey(job.xpub).deriveChild(0);
+      const stem = HDNodeWallet.fromExtendedKey(job.xpub);
       const start = job.partIndex * job.partSize;
       let level = [];
-      for (let i = start; i < start + job.partSize; i++) level.push(merkleLeafHash(fam.deriveChild(i).address));
+      const fam = stem.deriveChild(0);
+      for (let i = start; i < start + job.partSize; i++) level.push(merkleLeafHash(fam.deriveChild(job.scheduleOrigin + i * job.validityWindow).address));
       while (level.length > 1) {
         const next = new Array(level.length / 2);
         for (let i = 0; i < level.length; i += 2) next[i / 2] = merkleNodeHash(level[i], level[i + 1]);
@@ -243,8 +248,8 @@ let counting = false;
 test("V8: parallelProof — same siblings as serialProof, and only the target part is built on the main thread", async () => {
   const { parallelProof } = await import("../src/fold-coordinator.js");
   const W = 32, PART = 8, leafIndex = 11;
-  const r = foldCoordinatorInThread({ xpub: XPUB, width: W, partLeaves: PART });
-  const lean = makeLeanArtifact({ stemXpub: XPUB, width: W, root: r.root });
+  const r = foldCoordinatorInThread({ xpub: XPUB, width: W, partLeaves: PART, scheduleOrigin: ORIGIN, validityWindow: VW });
+  const lean = makeLeanArtifact({ stemXpub: XPUB, width: W, root: r.root, scheduleOrigin: ORIGIN, validityWindow: VW });
   const serial = serialProof(lean, leafIndex);
   // Count the derivations the MAIN thread makes during parallelProof. The
   // thin slice builds ONE part grid (PART leaves) + the target leaf; the old
@@ -256,7 +261,7 @@ test("V8: parallelProof — same siblings as serialProof, and only the target pa
   proto.deriveChild = function (i) { if (counting) derived++; return orig.call(this, i); };
   try {
     counting = true;
-    const par = await parallelProof({ spawn: partSpawn, workerUrl: "x", xpub: XPUB, width: W, leafIndex, partLeaves: PART, cap: 4 });
+    const par = await parallelProof({ spawn: partSpawn, workerUrl: "x", xpub: XPUB, width: W, leafIndex, partLeaves: PART, cap: 4, scheduleOrigin: ORIGIN, validityWindow: VW });
     counting = false;
     assert.deepEqual(par.siblings, serial.siblings);
     assert.equal(par.leafIndex, leafIndex);

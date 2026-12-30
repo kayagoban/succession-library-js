@@ -33,6 +33,7 @@ const XPUB = xpubForLane(MNEMONIC);
 const WIDTH = 64;
 const PART = 16;
 const VW = VALIDITY_WINDOW_BLOCKS;
+const ORIGIN = 1000;
 
 function makeFixture(a) {
   a.deployHeight = 1000;
@@ -70,7 +71,7 @@ function makeFixture(a) {
 }
 
 test("K1: serialSignPersonalCached == serialSignPersonalFast, byte for byte (cache covers the window)", async () => {
-  const a = await mineXpubFast({ xpub: XPUB, width: WIDTH, partLeaves: PART });
+  const a = await mineXpubFast({ xpub: XPUB, width: WIDTH, partLeaves: PART, scheduleOrigin: ORIGIN, validityWindow: VW });
   const { DEVICE, cfg, log, personal } = makeFixture(a);
   const slice = buildSliceForWindows({ artifact: a, fromWindow: 0, toWindow: 15 });
   const fast = await serialSignPersonalFast(personal, cfg, log, DEVICE, a, 1000, VW);
@@ -80,7 +81,7 @@ test("K1: serialSignPersonalCached == serialSignPersonalFast, byte for byte (cac
 });
 
 test("K2: serialSignTypedDataCached == serialSignTypedDataFast, byte for byte (the EIP-712 lane)", async () => {
-  const a = await mineXpubFast({ xpub: XPUB, width: WIDTH, partLeaves: PART });
+  const a = await mineXpubFast({ xpub: XPUB, width: WIDTH, partLeaves: PART, scheduleOrigin: ORIGIN, validityWindow: VW });
   const { DEVICE, cfg, log, typed } = makeFixture(a);
   const slice = buildSliceForWindows({ artifact: a, fromWindow: 0, toWindow: 15 });
   const fast = await serialSignTypedDataFast(typed, cfg, log, DEVICE, a, 1000, VW);
@@ -90,7 +91,7 @@ test("K2: serialSignTypedDataCached == serialSignTypedDataFast, byte for byte (t
 });
 
 test("K3: the fallback — a slice that does NOT cover the window still signs, same blob", async () => {
-  const a = await mineXpubFast({ xpub: XPUB, width: WIDTH, partLeaves: PART });
+  const a = await mineXpubFast({ xpub: XPUB, width: WIDTH, partLeaves: PART, scheduleOrigin: ORIGIN, validityWindow: VW });
   const { DEVICE, cfg, log, personal } = makeFixture(a);
   // a slice whose live part is part 1 (windows 16..31); window 0 is elsewhere
   const stale = buildSliceForWindows({ artifact: a, fromWindow: 16, toWindow: 31 });
@@ -102,7 +103,7 @@ test("K3: the fallback — a slice that does NOT cover the window still signs, s
 });
 
 test("K4: makeCachedProof reads the cache when it covers; the seal rejects a wrong root", async () => {
-  const a = await mineXpubFast({ xpub: XPUB, width: WIDTH, partLeaves: PART });
+  const a = await mineXpubFast({ xpub: XPUB, width: WIDTH, partLeaves: PART, scheduleOrigin: ORIGIN, validityWindow: VW });
   const slice = buildSliceForWindows({ artifact: a, fromWindow: 0, toWindow: 15 });
   const build = makeCachedProof(slice);
   // leaf 0 is in the live part 0 -> the cached path, sealed to the root

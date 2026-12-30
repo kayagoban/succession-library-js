@@ -13,7 +13,7 @@
 
 import { ethers } from "ethers";
 import { DEFAULT_CHUNK, MESSAGE_LANE_ROOT } from "./config.js";
-import { deriveScheduleAddressesStream } from "./lanes.js";
+import { deriveScheduleAddressesStream, windowStartJS } from "./lanes.js";
 import { merkle_leafHash as merkleLeafHash } from "./merkle/tree.js";
 import { foldCoordinator, foldCoordinatorInThread } from "./fold-coordinator.js";
 import { makeLeanArtifactFast } from "./artifact.js";
@@ -48,26 +48,30 @@ export async function mineSchedule(
     count,
     chunkSize = DEFAULT_CHUNK,
     laneRoot = MESSAGE_LANE_ROOT,
+    scheduleOrigin,
+    validityWindow,
     onProgress = null,
     abortSignal = null,
   } = {}
 ) {
   if (!mnemonic) throw new Error("mineSchedule: mnemonic required");
   if (count === undefined) throw new Error("mineSchedule: count required (the number of leaves to mine)");
+  if (scheduleOrigin == null || validityWindow == null)
+    throw new Error("mineSchedule: scheduleOrigin and validityWindow required (the block clock names the leaf)");
   assertWidth(count);
   const t0 = Date.now();
   onProgress?.({ phase: "derive", done: 0, total: count, ms: 0 });
   const derived = [];
   const artifact = await buildScheduleArtifact(provider, computeRootAddress,
     (async function* () {
-      for await (const leaf of deriveScheduleAddressesStream(mnemonic, count, { laneRoot })) {
+      for await (const leaf of deriveScheduleAddressesStream(mnemonic, count, { laneRoot, scheduleOrigin, validityWindow })) {
         if (abortSignal?.aborted) throw new Error("mine aborted");
         derived.push(leaf);
         yield leaf;
       }
     })(),
     {
-      laneRoot, optsTotal: count,
+      laneRoot, scheduleOrigin, validityWindow, optsTotal: count,
       onProgress: (p) => onProgress?.({ phase: "fold", done: p.done, total: p.total, ms: Date.now() - t0 }),
     });
   artifact.addresses = derived.map((a) => a.address);
@@ -82,25 +86,30 @@ export async function mineFromXpub(
   provider,
   computeRootAddress,
   xpub,
-  { count, laneRoot = MESSAGE_LANE_ROOT, onProgress = null, abortSignal = null } = {}
+  { count, laneRoot = MESSAGE_LANE_ROOT, scheduleOrigin, validityWindow, onProgress = null, abortSignal = null } = {}
 ) {
   if (!xpub) throw new Error("mineFromXpub: xpub required");
   if (count === undefined) throw new Error("mineFromXpub: count required (the number of leaves to mine)");
+  if (scheduleOrigin == null || validityWindow == null)
+    throw new Error("mineFromXpub: scheduleOrigin and validityWindow required (the block clock names the leaf)");
   assertWidth(count);
   const t0 = Date.now();
   onProgress?.({ phase: "derive", done: 0, total: count, ms: 0 });
   return await buildScheduleArtifact(provider, computeRootAddress,
-    deriveXpubAddresses(xpub, count),
-    { laneRoot, optsTotal: count, onProgress: (p) => onProgress?.({ phase: "fold", ...p, ms: Date.now() - t0 }) });
+    deriveXpubAddresses(xpub, count, scheduleOrigin, validityWindow),
+    { laneRoot, scheduleOrigin, validityWindow, optsTotal: count, onProgress: (p) => onProgress?.({ phase: "fold", ...p, ms: Date.now() - t0 }) });
 }
 
 /// Derive the schedule's addresses from the lane stem xpub (the xpub mine's
-/// leaf source): stem → deriveChild(0) → deriveChild(i).address.
-async function* deriveXpubAddresses(xpub, count) {
+/// leaf source): the leaf for window i is the height windowStart(i).
+async function* deriveXpubAddresses(xpub, count, scheduleOrigin, validityWindow) {
+  if (scheduleOrigin == null || validityWindow == null)
+    throw new Error("deriveXpubAddresses: scheduleOrigin and validityWindow required (the block clock names the leaf)");
   const { HDNodeWallet } = await import("ethers");
-  const fam = HDNodeWallet.fromExtendedKey(xpub).deriveChild(0);
+  const stem = HDNodeWallet.fromExtendedKey(xpub);
   for (let i = 0; i < count; i++) {
-    yield { path: `m/0/${i}`, address: fam.deriveChild(i).address };
+    const h = windowStartJS(scheduleOrigin, validityWindow, i);
+    yield { path: `m/0/${h}`, address: stem.deriveChild(0).deriveChild(h).address };
   }
 }
 
@@ -117,7 +126,7 @@ export async function buildScheduleArtifact(
   derivedAddresses,
   {
     laneRoot = MESSAGE_LANE_ROOT,
-    deployHeight = null,
+    scheduleOrigin = null,
     optsTotal = null,
     onProgress = null,
     abortSignal = null,
@@ -155,7 +164,7 @@ export async function buildScheduleArtifact(
   return {
     version: 1,
     lane: laneRoot,
-    deployHeight,
+    scheduleOrigin,
     root,
     width,
     addresses: null, // set by the streaming composer (or by callers who have the list)
@@ -193,18 +202,20 @@ export async function buildScheduleArtifact(
 ///
 ///   opts: { xpub, width, partLeaves = 2048, cap = 8, spawn?, workerUrl?,
 ///           onSummit?, onProgress? }
-export async function mineXpubFast({ xpub, width, partLeaves = 2048, cap = 8, spawn = null, workerUrl = null, onSummit = null, onProgress = null }) {
+export async function mineXpubFast({ xpub, width, scheduleOrigin, validityWindow, partLeaves = 2048, cap = 8, spawn = null, workerUrl = null, onSummit = null, onProgress = null }) {
   if (!xpub || typeof xpub !== "string" || !/^(xpub|tpub)/.test(xpub))
     throw new Error("mineXpubFast: xpub required (base58 'xpub…'/'tpub…' string)");
+  if (scheduleOrigin == null || validityWindow == null)
+    throw new Error("mineXpubFast: scheduleOrigin and validityWindow required (the block clock names the leaf)");
   const w = assertWidth(width);
   let r;
   if (spawn) {
-    r = await foldCoordinator({ spawn, workerUrl, xpub, width: w, partLeaves, cap, onSummit, onProgress });
+    r = await foldCoordinator({ spawn, workerUrl, xpub, width: w, partLeaves, cap, onSummit, onProgress, scheduleOrigin, validityWindow });
   } else {
-    r = foldCoordinatorInThread({ xpub, width: w, partLeaves });
+    r = foldCoordinatorInThread({ xpub, width: w, partLeaves, scheduleOrigin, validityWindow });
     onProgress?.({ done: w, total: w });
   }
   return makeLeanArtifactFast({
-    stemXpub: xpub, width: r.width, root: r.root, partSize: r.partSize, partRoots: r.partRoots,
+    stemXpub: xpub, width: r.width, root: r.root, partSize: r.partSize, partRoots: r.partRoots, scheduleOrigin, validityWindow,
   });
 }

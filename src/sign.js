@@ -4,7 +4,7 @@
 
 import { ethers, TypedDataEncoder } from "ethers";
 import { MESSAGE_LANE_ROOT } from "./config.js";
-import { deriveScheduleAddressesFromMnemonic } from "./lanes.js";
+import { deriveScheduleAddressesFromMnemonic, windowStartJS } from "./lanes.js";
 import { makeProvider } from "./helpers.js";
 import { leanLeafAddress, leanLeafHashAt, anchorArtifact } from "./artifact.js";
 import { merkle_buildSlice, merkle_buildThinSlice, merkle_pathInSlice, merkle_verifySlicePath } from "./merkle/slice.js";
@@ -121,6 +121,7 @@ export function makeProofBuilder(pool) {
     if (artifact?.kind !== "lean") throw new Error("parallelProof needs a lean artifact (stem xpub)");
     const args = {
       xpub: artifact.stemXpub, width: Number(artifact.width), leafIndex,
+      scheduleOrigin: artifact.scheduleOrigin, validityWindow: artifact.validityWindow,
       subSize: pool.subSize, subsPerMountain: pool.subsPerMountain, cap: pool.cap,
       onProgress: emit ? (done, total) => emit(done, total) : undefined,
     };
@@ -147,6 +148,7 @@ export function makeProofBuilderFast(pool) {
     if (artifact?.kind !== "lean") throw new Error("parallelProofFast needs a lean artifact (stem xpub)");
     const proof = await parallelProofFast({
       xpub: artifact.stemXpub, width: Number(artifact.width), leafIndex,
+      scheduleOrigin: artifact.scheduleOrigin, validityWindow: artifact.validityWindow,
       partLeaves: pool.partLeaves ?? artifact.partSize, partRoots: artifact.partRoots,
       root: artifact.root, fineSplit: pool.fineSplit, cap: pool.cap,
       spawn: pool.spawn, workerUrl: pool.workerUrl,
@@ -230,8 +232,8 @@ async function serialSignMessageHash(messageHash, height, cfg, log, DEVICE, arti
     log(`serialKey: ${committedKey} (window ${window}, derived from the artifact's stem xpub)`);
   } else {
     committedKey = artifact.addresses[Number(window)];
-    const freshKey = deriveScheduleAddressesFromMnemonic(cfg.MNEMONIC, Number(window) + 1, artifact.lane)
-      .at(-1).address;
+    const freshKey = deriveScheduleAddressesFromMnemonic(cfg.MNEMONIC, Number(window) + 1, artifact.lane,
+      { scheduleOrigin: deployHeight, validityWindow }).at(-1).address;
     if (committedKey.toLowerCase() !== freshKey.toLowerCase())
       throw new Error(`schedule artifact disagrees with the mnemonic at window ${window}: artifact ${committedKey}, derived ${freshKey} — refusing to sign`);
     log(`serialKey: ${committedKey} (window ${window}, artifact=derivation ✓)`);
@@ -257,7 +259,7 @@ async function serialSignMessageHash(messageHash, height, cfg, log, DEVICE, arti
   log(`digest: ${digest}`);
   log("THE DEVICE IS NOW ASKING — review and approve on the wallet");
   emit("device");
-  const sig = await DEVICE.signSerialDigest(`${MESSAGE_LANE_ROOT}${window}`, digest);
+  const sig = await DEVICE.signSerialDigest(`${MESSAGE_LANE_ROOT}${windowStartJS(bh, vw, window)}`, digest);
   log("device signed ✓");
 
   // -- Step 6: the blob, ABI-encoded in the contract's struct order ---------

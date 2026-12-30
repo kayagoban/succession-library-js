@@ -13,6 +13,7 @@ import { HDNodeWallet } from "ethers";
 import { merkle_leafHash as merkleLeafHash } from "./merkle/tree.js";
 import { merkle_buildPart } from "./merkle/slice.js";
 import { merkle_foldPartRoots, merkle_partSizeFor, merkle_partRanges } from "./merkle/fold.js";
+import { windowStartJS } from "./lanes.js";
 
 /// Node adapter for a worker script path.
 /// A raw worker_threads Worker is an EventEmitter, not a MessagePort:
@@ -36,10 +37,12 @@ export function nodeWorkerSpawner(url) {
 /// Fold part `partIndex` of a schedule in-thread: derive its leaves from the
 /// xpub (derivation-in-worker: no leaf array crosses a boundary), fold them
 /// into the part root. Returns the 32-byte part root.
-export function foldPartInThread({ xpub, partIndex, partSize }) {
+export function foldPartInThread({ xpub, partIndex, partSize, scheduleOrigin, validityWindow }) {
+  if (scheduleOrigin == null || validityWindow == null)
+    throw new Error("foldPartInThread: scheduleOrigin and validityWindow required (the block clock names the leaf)");
   const stem = HDNodeWallet.fromExtendedKey(xpub);
   const fam = stem.deriveChild(0);
-  const leafAt = (leafIndex) => merkleLeafHash(fam.deriveChild(leafIndex).address);
+  const leafAt = (leafIndex) => merkleLeafHash(fam.deriveChild(windowStartJS(scheduleOrigin, validityWindow, leafIndex)).address);
   const part = merkle_buildPart({ partIndex, partSize, leafAt });
   return part.root;
 }
@@ -58,6 +61,9 @@ export async function foldCoordinator(opts) {
     throw new Error("foldCoordinator: xpub required (base58 'xpub…'/'tpub…' string)");
   if ((width & (width - 1)) !== 0)
     throw new Error(`foldCoordinator: width ${width} must be a power of two`);
+  const { scheduleOrigin, validityWindow } = opts;
+  if (scheduleOrigin == null || validityWindow == null)
+    throw new Error("foldCoordinator: scheduleOrigin and validityWindow required (the block clock names the leaf)");
 
   const partSize = merkle_partSizeFor(width, opts.partLeaves ?? 2048);
   const ranges = merkle_partRanges(width, partSize);
@@ -79,7 +85,7 @@ export async function foldCoordinator(opts) {
       };
       w.onmessage = onMsg;
       w.onerror = (e) => reject(new Error("chunk-worker error: " + (e.message || e)));
-      w.postMessage({ id: partIndex, xpub, partIndex, partSize });
+      w.postMessage({ id: partIndex, xpub, partIndex, partSize, scheduleOrigin, validityWindow });
     });
 
   // One worker's whole life: take parts until none are left.
@@ -125,6 +131,9 @@ export async function foldCoordinator(opts) {
 /// speaks this shape.)
 export async function foldCoordinatorSMP(opts) {
   const { xpub } = opts;
+  const { scheduleOrigin, validityWindow } = opts;
+  if (scheduleOrigin == null || validityWindow == null)
+    throw new Error("foldCoordinatorSMP: scheduleOrigin and validityWindow required (the block clock names the leaf)");
   const width = Number(opts.width);
   if (!Number.isFinite(width) || width < 1) throw new Error("foldCoordinatorSMP: width must be >= 1");
   if (!xpub || typeof xpub !== "string") throw new Error("foldCoordinatorSMP: xpub required");
@@ -155,7 +164,7 @@ export async function foldCoordinatorSMP(opts) {
       };
       w.onmessage = onMsg;
       w.onerror = (e) => reject(new Error("chunk-worker error: " + (e.message || e)));
-      w.postMessage({ id: i, xpub, startIdx: i * subSize, endIdx: (i + 1) * subSize });
+      w.postMessage({ id: i, xpub, startIdx: i * subSize, endIdx: (i + 1) * subSize, scheduleOrigin, validityWindow });
     });
 
   const work = async (w) => {
@@ -190,10 +199,10 @@ export async function foldCoordinatorSMP(opts) {
 }
 
 /// The in-thread fan (no workers): the same answer, used below threshold.
-export function foldCoordinatorInThread({ xpub, width, partLeaves = 2048 }) {
+export function foldCoordinatorInThread({ xpub, width, partLeaves = 2048, scheduleOrigin, validityWindow }) {
   const partSize = merkle_partSizeFor(width, partLeaves);
   const ranges = merkle_partRanges(width, partSize);
-  const partRoots = ranges.map((r) => foldPartInThread({ xpub, partIndex: r.partIndex, partSize }));
+  const partRoots = ranges.map((r) => foldPartInThread({ xpub, partIndex: r.partIndex, partSize, scheduleOrigin, validityWindow }));
   return { root: merkle_foldPartRoots(partRoots), width, partSize, partRoots };
 }
 
@@ -209,6 +218,9 @@ export function foldCoordinatorInThread({ xpub, width, partLeaves = 2048 }) {
 /// part (the same work the mine does), then the path is one array walk.
 export async function parallelProof(opts) {
   const { xpub, leafIndex } = opts;
+  const { scheduleOrigin, validityWindow } = opts;
+  if (scheduleOrigin == null || validityWindow == null)
+    throw new Error("parallelProof: scheduleOrigin and validityWindow required (the block clock names the leaf)");
   const width = Number(opts.width);
   if (!Number.isInteger(leafIndex) || leafIndex < 0 || leafIndex >= width)
     throw new Error(`parallelProof: leafIndex ${leafIndex} outside width ${width}`);
@@ -239,7 +251,7 @@ export async function parallelProof(opts) {
         };
         w.onmessage = onMsg;
         w.onerror = (e) => reject(new Error("chunk-worker error: " + (e.message || e)));
-        w.postMessage({ id: partIndex, xpub, partIndex, partSize });
+        w.postMessage({ id: partIndex, xpub, partIndex, partSize, scheduleOrigin, validityWindow });
       });
     const work = async (w) => {
       for (;;) {
@@ -260,7 +272,7 @@ export async function parallelProof(opts) {
       for (const w of pool) w.terminate?.();
     }
   } else {
-    parts = ranges.map((r) => foldPartInThread({ xpub, partIndex: r.partIndex, partSize }));
+    parts = ranges.map((r) => foldPartInThread({ xpub, partIndex: r.partIndex, partSize, scheduleOrigin, validityWindow }));
     onProgress?.(width, width);
   }
 
@@ -274,7 +286,7 @@ export async function parallelProof(opts) {
   const { HDNodeWallet } = await import("ethers");
   const stem = HDNodeWallet.fromExtendedKey(xpub);
   const fam = stem.deriveChild(0);
-  const leafAt = (i) => merkleLeafHash(fam.deriveChild(i).address);
+  const leafAt = (i) => merkleLeafHash(fam.deriveChild(windowStartJS(scheduleOrigin, validityWindow, i)).address);
   const targetPart = Math.floor(leafIndex / partSize);
   const partsMap = new Map();
   for (const r of ranges) {
@@ -338,8 +350,10 @@ export async function parallelProofFast(opts) {
   const { merkle_buildPart, merkle_pathInSlice, merkle_climb, merkle_fineSlice } = await import("./merkle/slice.js");
   const { HDNodeWallet } = await import("ethers");
   const stem = HDNodeWallet.fromExtendedKey(xpub);
-  const fam = stem.deriveChild(0);
-  const leafAt = (i) => merkleLeafHash(fam.deriveChild(i).address);
+  const { scheduleOrigin, validityWindow } = opts;
+  if (scheduleOrigin == null || validityWindow == null)
+    throw new Error("parallelProofFast: scheduleOrigin and validityWindow required (the block clock names the leaf)");
+  const leafAt = (i) => merkleLeafHash(stem.deriveChild(0).deriveChild(windowStartJS(scheduleOrigin, validityWindow, i)).address);
   const partsMap = new Map();
   for (const r of ranges) {
     partsMap.set(r.partIndex, { partIndex: r.partIndex, partSize, node: null, root: partRoots[r.partIndex] });
@@ -368,7 +382,7 @@ export async function parallelProofFast(opts) {
           };
           w.onmessage = onMsg;
           w.onerror = (e) => reject(new Error("chunk-worker error: " + (e.message || e)));
-          w.postMessage({ id: subPartIndex, xpub, partIndex: subPartIndex, partSize: subSize });
+          w.postMessage({ id: subPartIndex, xpub, partIndex: subPartIndex, partSize: subSize, scheduleOrigin, validityWindow });
         });
       const work = async (w) => {
         for (;;) {

@@ -17,9 +17,10 @@
 // derived list.
 //
 // Stored fields (≈1 KB at ANY width):
-//   { version, kind:"lean", lane, stemXpub, width, root, deployHeight }
+//   { version, kind:"lean", lane, stemXpub, width, root, scheduleOrigin, validityWindow }
 //
-// Address w = stemXpub → deriveChild(0) → deriveChild(w) (~0.84 ms).
+// Address w = stemXpub → deriveChild(windowStart(w)) (~0.84 ms): the leaf's
+// path segment is the window's opening block height.
 //
 // Integrity does not weaken: anchorArtifact(provider, walletAddress, lean) —
 // lean.root == live serialRoot() — ties the whole record to the chain at
@@ -28,6 +29,7 @@
 
 import { ethers, HDNodeWallet } from "ethers";
 import { MESSAGE_LANE_ROOT } from "./config.js";
+import { windowStartJS } from "./lanes.js";
 import { merkle_leafHash as merkleLeafHash } from "./merkle/tree.js";
 
 /// Width invariant, enforced at the artifact door: a power of two, at least 1.
@@ -40,10 +42,11 @@ function assertWidth(width) {
 }
 
 /// Build a lean artifact from the mine's outputs. `stemXpub` is the LANE STEM
-/// xpub (xpubForLane's output — the hardened stem; account 0 and leaves stay
-/// non-hardened children). `root`/`width` come from
-/// the fold; `deployHeight` is stamped at deployment.
-export function makeLeanArtifact({ lane = MESSAGE_LANE_ROOT, stemXpub, width, root }) {
+/// xpub (xpubForLane's output — the hardened stem; the leaf stays a
+/// non-hardened child). `root`/`width` come from the fold. `scheduleOrigin`
+/// is the block the schedule begins — the block-clock anchor for the leaf
+/// path (window i's leaf is deriveChild(windowStart(i))).
+export function makeLeanArtifact({ lane = MESSAGE_LANE_ROOT, stemXpub, width, root, scheduleOrigin = null, validityWindow = null }) {
   if (!stemXpub || typeof stemXpub !== "string" || !/^(xpub|tpub)/.test(stemXpub))
     throw new Error("makeLeanArtifact: stemXpub required (xpub…/tpub… string)");
   assertWidth(width);
@@ -56,7 +59,8 @@ export function makeLeanArtifact({ lane = MESSAGE_LANE_ROOT, stemXpub, width, ro
     stemXpub,
     width: Number(width),
     root: String(root),
-    deployHeight: null, // stamped at deployment
+    scheduleOrigin,
+    validityWindow,
   };
 }
 
@@ -67,7 +71,7 @@ export function makeLeanArtifact({ lane = MESSAGE_LANE_ROOT, stemXpub, width, ro
 /// partRoots.length must equal width / partSize.
 ///
 /// makeLeanArtifact (the plain record) is left untouched beside this.
-export function makeLeanArtifactFast({ lane = MESSAGE_LANE_ROOT, stemXpub, width, root, partSize, partRoots }) {
+export function makeLeanArtifactFast({ lane = MESSAGE_LANE_ROOT, stemXpub, width, root, partSize, partRoots, scheduleOrigin = null, validityWindow = null }) {
   if (!stemXpub || typeof stemXpub !== "string" || !/^(xpub|tpub)/.test(stemXpub))
     throw new Error("makeLeanArtifactFast: stemXpub required (xpub…/tpub… string)");
   assertWidth(width);
@@ -93,17 +97,23 @@ export function makeLeanArtifactFast({ lane = MESSAGE_LANE_ROOT, stemXpub, width
     deployHeight: null, // stamped at deployment
     partSize: Number(partSize),
     partRoots: partRoots.map(String),
+    scheduleOrigin,
+    validityWindow,
   };
 }
 
-/// The leaf at ordinal i (0-based window index) — derived, never read from
-/// a list. THE one derivation the sign path needs. Costs ~0.84 ms.
+/// The leaf at window i (0-based window index) — derived, never read from
+/// a list. THE one derivation the sign path needs. Costs ~0.84 ms. The leaf
+/// is the window's block height: deriveChild(windowStart(i)).
 export function leanLeafAddress(lean, i) {
   if (!lean?.stemXpub) throw new Error("leanLeafAddress: artifact carries no stemXpub");
   if (!Number.isInteger(i) || i < 0 || i >= lean.width)
     throw new Error(`leanLeafAddress: window ${i} outside schedule (width ${lean.width})`);
+  if (lean.scheduleOrigin == null || lean.validityWindow == null)
+    throw new Error("leanLeafAddress: artifact carries no scheduleOrigin/validityWindow (the block clock names the leaf)");
   const stem = HDNodeWallet.fromExtendedKey(lean.stemXpub);
-  return stem.deriveChild(0).deriveChild(i).address;
+  const h = windowStartJS(lean.scheduleOrigin, lean.validityWindow, i);
+  return stem.deriveChild(0).deriveChild(h).address;
 }
 
 /// The schedule's leaf-HASH accessor for the vanilla tree — a function
@@ -111,12 +121,13 @@ export function leanLeafAddress(lean, i) {
 /// derived address). The slice cache takes leafAt over 0-based ordinals.
 /// Carries { width } so the lazy contract is self-describing.
 export function leanLeafHashAt(lean) {
+  if (lean.scheduleOrigin == null || lean.validityWindow == null)
+    throw new Error("leanLeafHashAt: artifact carries no scheduleOrigin/validityWindow (the block clock names the leaf)");
   const stem = HDNodeWallet.fromExtendedKey(lean.stemXpub);
-  const fam = stem.deriveChild(0);
   const leafAt = (i) => {
     if (!Number.isInteger(i) || i < 0 || i >= lean.width)
       throw new Error(`leanLeafHashAt: index ${i} outside schedule (width ${lean.width})`);
-    return merkleLeafHash(fam.deriveChild(i).address);
+    return merkleLeafHash(stem.deriveChild(0).deriveChild(windowStartJS(lean.scheduleOrigin, lean.validityWindow, i)).address);
   };
   leafAt.width = lean.width;
   return leafAt;

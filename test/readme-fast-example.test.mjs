@@ -16,8 +16,7 @@ const VW = VALIDITY_WINDOW_BLOCKS;
 const HEIGHT = DEPLOY_HEIGHT + 2 * VW + 1;
 
 // 1. Genesis: the fast pipeline example.
-const lean = await mineXpubFast({ xpub, width: 4096, spawn, cap: 8 });
-lean.deployHeight = DEPLOY_HEIGHT;
+const lean = await mineXpubFast({ xpub, width: 4096, spawn, cap: 8, scheduleOrigin: DEPLOY_HEIGHT, validityWindow: VW });
 console.log("genesis:", lean.kind, "width", lean.width, "partRoots", lean.partRoots.length);
 
 // 2. Sign: the fast pipeline example (no buildProof → proofBuilderFast in-thread).

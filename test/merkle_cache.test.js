@@ -47,15 +47,16 @@ const XPUB = xpubForLane(MNEMONIC);
 const WIDTH = 64;
 const PART = 16;
 const VW = 4; // windows per part = PART / VW
+const ORIGIN = 1000; // the schedule begins here; leaf i = ORIGIN + i*VW
 
 async function fixture() {
-  return await mineXpubFast({ xpub: XPUB, width: WIDTH, partLeaves: PART });
+  return await mineXpubFast({ xpub: XPUB, width: WIDTH, partLeaves: PART, scheduleOrigin: ORIGIN, validityWindow: VW });
 }
 
 // the leaf ADDRESS of index i from the artifact's stem xpub
 function a2address(a, i) {
-  const fam = HDNodeWallet.fromExtendedKey(a.stemXpub).deriveChild(0);
-  return fam.deriveChild(i).address;
+  const stem = HDNodeWallet.fromExtendedKey(a.stemXpub);
+  return stem.deriveChild(0).deriveChild(ORIGIN + i * VW).address;
 }
 
 const livePartsOf = (s) => [...s.parts.values()].filter((p) => p.node).map((p) => p.partIndex);

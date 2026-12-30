@@ -15,8 +15,11 @@
 import { HDNodeWallet } from "ethers";
 import { merkle_leafHash as merkleLeafHash } from "./merkle/tree.js";
 import { merkle_buildPart, merkle_pathInSlice } from "./merkle/slice.js";
+import { windowStartJS } from "./lanes.js";
 
-export async function foldRange({ xpub, startIdx, endIdx, subSize = 1024, targetLeafIndex = null, onProgress = null }) {
+export async function foldRange({ xpub, startIdx, endIdx, subSize = 1024, targetLeafIndex = null, onProgress = null, scheduleOrigin, validityWindow }) {
+  if (scheduleOrigin == null || validityWindow == null)
+    throw new Error("foldRange: scheduleOrigin and validityWindow required (the block clock names the leaf)");
   const start = Number(startIdx), end = Number(endIdx);
   if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start)
     throw new Error(`foldRange: bad range [${startIdx}, ${endIdx})`);
@@ -29,7 +32,7 @@ export async function foldRange({ xpub, startIdx, endIdx, subSize = 1024, target
 
   const stem = HDNodeWallet.fromExtendedKey(xpub);
   const fam = stem.deriveChild(0);
-  const leafAt = (i) => merkleLeafHash(fam.deriveChild(i).address);
+  const leafAt = (i) => merkleLeafHash(fam.deriveChild(windowStartJS(scheduleOrigin, validityWindow, i)).address);
 
   // A range is a part of the global schedule at partSize = leafCount, starting
   // at partIndex = start / leafCount (it must be aligned).

@@ -23,7 +23,7 @@ export {
 export {
   deriveScheduleAddresses, deriveScheduleAddressesFromMnemonic,
   deriveScheduleAddressesStream, deriveScheduleAddressesChunked,
-  xpubForLane,
+  xpubForLane, windowStartJS,
   verifyParentNode, encodeXpub, makeFastNode,
 } from "./lanes.js";
 
