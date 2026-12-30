@@ -90,16 +90,22 @@ each heading is the source file the entry lives in.
 ### Configuration — `src/config.js`
 
 #### `RELEASE_CONFIG`
+
+*[RELEASE_CONFIG](https://github.com/kayagoban/succession-library-js/blob/master/src/config.js)*
 The deployment's parameters, frozen in one object: `BLOCK_SECONDS` (12),
 `VALIDITY_WINDOW_BLOCKS` (4), `MAX_HEIGHT_AHEAD_BLOCKS` (50400) and
 `STIPEND_WEI` (0.03 ETH). The library names no chain — the caller brings the
 provider and the chain id.
 
 #### `MESSAGE_LANE_ROOT`
+
+*[MESSAGE_LANE_ROOT](https://github.com/kayagoban/succession-library-js/blob/master/src/mine.js)*
 `"m/44'/60'/23571113'/0/"` — the derivation path prefix of the message keys,
 and the root of every leaf in the schedule.
 
 #### `VALIDITY_WINDOW_BLOCKS`, `MAX_HEIGHT_AHEAD_BLOCKS`, `STIPEND_WEI`
+
+*[VALIDITY_WINDOW_BLOCKS](https://github.com/kayagoban/succession-library-js/blob/master/src/config.js)*  *[MAX_HEIGHT_AHEAD_BLOCKS](https://github.com/kayagoban/succession-library-js/blob/master/src/config.js)*  *[STIPEND_WEI](https://github.com/kayagoban/succession-library-js/blob/master/src/config.js)*
 The individual values from `RELEASE_CONFIG`, under the names callers use, and
 the values a Sepolia deployment inscribes:
 
@@ -115,18 +121,24 @@ the values a Sepolia deployment inscribes:
   signer seat turns over. Passed to `createWallet` as `stipend`.
 
 #### `DEFAULT_CHUNK`
+
+*[DEFAULT_CHUNK](https://github.com/kayagoban/succession-library-js/blob/master/src/mine.js)*
 `6` — the default `chunkSize` for the fold. One append costs about 3.4M gas
 and six keys about 20M, so this fits in a transaction nearly everywhere.
 
 ### Lanes — derivation, `src/lanes.js`
 
 #### `deriveScheduleAddresses(device, count, laneRoot?)`
+
+*[deriveScheduleAddresses](https://github.com/kayagoban/succession-library-js/blob/master/src/lanes.js)*
 Derives the first `count` addresses of the key list through a device adapter
 (`device.getAddress(path)`, returning an address). Returns an array of
 `{path, address}`. This is the hardware path: the adapter is passed in, and
 the library never uses WebUSB itself.
 
 #### `deriveScheduleAddressesFromMnemonic(mnemonic, count, laneRoot?)`
+
+*[deriveScheduleAddressesFromMnemonic](https://github.com/kayagoban/succession-library-js/blob/master/src/lanes.js)*
 The same list, derived from a mnemonic with ethers' HD derivation. Used by
 scripts and tests; production derives through the device.
 
@@ -136,15 +148,21 @@ the event loop every `yieldEvery` addresses (default 250). It lets the fold
 start at leaf 0 instead of waiting for the whole list to be derived.
 
 #### `deriveScheduleAddressesChunked(mnemonic, count, opts?)`
+
+*[deriveScheduleAddressesChunked](https://github.com/kayagoban/succession-library-js/blob/master/src/lanes.js)*
 The stream collected into an array.
 
 #### `xpubForLane(mnemonic, laneRoot?)`
+
+*[xpubForLane](https://github.com/kayagoban/succession-library-js/blob/master/src/artifact.js)*
 The extended public key at the lane's stem: the key at the last hardened
 segment of the path. An xpub cannot derive hardened children, so the stem is
 where the export stops. Account 0 and the leaf index are non-hardened and can
 be derived from it.
 
 #### `verifyParentNode(node, deviceAdapter, leafCount?, log?)`
+
+*[verifyParentNode](https://github.com/kayagoban/succession-library-js/blob/master/src/lanes.js)*
 Checks a derivation against the device before a full schedule is mined:
 derives the first `leafCount` leaves (default 3) from the node and compares
 each with the device adapter's `getAddress`. Throws on the first mismatch
@@ -152,6 +170,8 @@ each with the device adapter's `getAddress`. Throws on the first mismatch
 all agree.
 
 #### `encodeXpub(publicKeyHex, chainCodeHex, sha256, SigningKey)` / `makeFastNode(...)`
+
+*[encodeXpub](https://github.com/kayagoban/succession-library-js/blob/master/src/lanes.js)*  *[makeFastNode](https://github.com/kayagoban/succession-library-js/blob/master/src/lanes.js)*
 The xpub encoder and the node wrapper used by `xpubForLane`. Exported for
 callers that build the xpub themselves from a device-derived public key and
 chain code.
@@ -159,6 +179,8 @@ chain code.
 ### Mining a schedule — `src/mine.js`
 
 #### `mineFromXpub(provider, computeRootAddress, xpub, opts?)`
+
+*[mineFromXpub](https://github.com/kayagoban/succession-library-js/blob/master/src/mine.js)*
 Mines a schedule from an xpub: pass the xpub, get the artifact. The addresses
 are derived and streamed through the on-chain `computeRoot` oracle in chunks
 of `chunkSize`, folding as they are derived. The oracle is a SerialRootBuilder
@@ -168,17 +190,31 @@ provenance check on the first three leaves), `onProgress`, `abortSignal`,
 `rpcUrl`, `chunkSize`. Returns the artifact plus `durationMs`.
 
 #### `mineSchedule(provider, computeRootAddress, mnemonic, opts?)`
+
+*[mineSchedule](https://github.com/kayagoban/succession-library-js/blob/master/src/mine.js)*
 The same fold, with the addresses derived from a mnemonic. `count` is
 required; the options are the same as `mineFromXpub`.
 
+**Why two genesis calls?** They differ only in what the caller holds: a
+**lane xpub** (the xpub mine — `mineFromXpub`, the one the wallet and the
+plugin's hardware/software lane use) or a **mnemonic** (`mineSchedule`, the
+classic software path). The library cannot convert a mnemonic to an xpub
+without the key, so it exposes both; the productions callers pass an xpub
+and never need `mineSchedule`. Treat `mineFromXpub` as the genesis call —
+`mineSchedule` is the mnemonic convenience for scripts and tests.
+
 #### `buildScheduleArtifact(provider, computeRootAddress, derivedAddresses, opts?)`
+
+*[buildScheduleArtifact](https://github.com/kayagoban/succession-library-js/blob/master/src/mine.js)*
 The fold on its own: takes addresses that have already been derived (an array
 or a stream) and folds them. Returns `{ version, lane, deployHeight, root,
 width, … }`.
 
 #### `mineXpubFast({ xpub, width, partLeaves?, cap?, spawn?, workerUrl?, onSummit?, onProgress? })`
+
+*[mineXpubFast](https://github.com/kayagoban/succession-library-js/blob/master/src/mine.js)*
 **The fast genesis.** Folds the schedule in a worker pool (`foldCoordinator`
-when `spawn` is given, `foldCoordinatorInThread` otherwise) and returns the
+when `spawn` is given, [foldCoordinatorInThread](https://github.com/kayagoban/succession-library-js/blob/master/src/mine.js) otherwise) and returns the
 lean artifact **with the mine's part roots**: `{ …, root, width, partSize,
 partRoots }` — see `makeLeanArtifactFast`. Those part roots are the mine's
 answers, at no extra hashing, and they are what makes the proofs fast: the
@@ -196,11 +232,15 @@ about 138 MB for a year's list of addresses, which would not fit in browser
 storage.
 
 #### `makeLeanArtifact({ lane?, stemXpub, width, root })`
+
+*[makeLeanArtifact](https://github.com/kayagoban/succession-library-js/blob/master/src/mine.js)*
 Builds the lean record `{version, kind: "lean", lane, stemXpub, width, root,
 deployHeight}` from a mine's output. It checks the xpub string, that the width
 is a power of two, and that a root is present.
 
 #### `makeLeanArtifactFast({ lane?, stemXpub, width, root, partSize, partRoots })`
+
+*[makeLeanArtifactFast](https://github.com/kayagoban/succession-library-js/blob/master/src/mine.js)*
 **The fast-proof artifact.** The same lean record plus the mine's part roots
 (`partSize` leaves per part, `partRoots.length === width / partSize`). It
 validates them and stamps `partSize` and `partRoots` onto the record.
@@ -210,27 +250,37 @@ either artifact. The record grows by 32 bytes per part (~32 KB at 2²¹, 1,024
 parts).
 
 #### `leanLeafAddress(lean, i)`
+
+*[leanLeafAddress](https://github.com/kayagoban/succession-library-js/blob/master/src/artifact.js)*
 Returns address *i* of the schedule, derived from `stemXpub` in about 0.84 ms
 instead of read from a list. It is the only derivation the signing path needs
 for window *i*.
 
 #### `leanLeafHashAt(lean)`
+
+*[leanLeafHashAt](https://github.com/kayagoban/succession-library-js/blob/master/src/artifact.js)*
 Returns a function `leafAt(i)` that computes a leaf's hash on demand — the
 leaf source `buildSlice` and `buildPart` accept when there is no array. Each
 call is one child-key derivation and one leaf hash.
 
 #### `anchorArtifact(provider, walletAddress, lean)`
+
+*[anchorArtifact](https://github.com/kayagoban/succession-library-js/blob/master/src/artifact.js)*
 Checks the artifact against the chain: `lean.root` must equal the wallet's
 live `serialRoot()`. This is one `eth_call`; call it before doing any proof
 work at signing time. If the two roots differ it throws, reporting both.
 
 #### `parseArtifact(text)` / `serializeArtifact(artifact)`
+
+*[parseArtifact](https://github.com/kayagoban/succession-library-js/blob/master/src/artifact.js)*  *[serializeArtifact](https://github.com/kayagoban/succession-library-js/blob/master/src/mine.js)*
 Converts an artifact to JSON and back, with validation on the way in. A lean
 record without `stemXpub` is rejected by `parseArtifact`.
 
 ### The serial signature — `src/sign.js`
 
 #### `serialSignPersonal(pc, cfg, log, DEVICE, artifact, deployHeight, validityWindow, buildProof?)`
+
+*[serialSignPersonal](https://github.com/kayagoban/succession-library-js/blob/master/src/mine.js)*
 Signs a personal-sign message. `pc = { messageHex, height }`, where
 `messageHex` is the message bytes in hex without `0x`; it is hashed once with
 `keccak256`. The function runs the full sequence: anchor the artifact to the
@@ -243,12 +293,16 @@ compute the digest, sign. Returns `{blob, encoded}`.
 that is the one call the hardware or software signer has to implement.
 
 #### `serialSignTypedData(pc, cfg, log, DEVICE, artifact, deployHeight, validityWindow, buildProof?)`
+
+*[serialSignTypedData](https://github.com/kayagoban/succession-library-js/blob/master/src/mine.js)*
 The EIP-712 version. `pc = { typedData: {types, primaryType, domain,
 message}, height }`. The function computes `TypedDataEncoder.hash(...)` and
 passes the resulting bytes32 into the same pipeline. Everything after the
 digest is identical to `serialSignPersonal`.
 
 #### `serialSignPersonalFast(pc, cfg, log, DEVICE, artifact, deployHeight, validityWindow, buildProof?)`
+
+*[serialSignPersonalFast](https://github.com/kayagoban/succession-library-js/blob/master/src/mine.js)*
 **The fast signing entry**: the same arguments and the same blob as
 `serialSignPersonal`, but the proof defaults to `proofBuilderFast` — the thin
 slice when the artifact carries its `partRoots` (the fast-proof artifact from
@@ -257,10 +311,14 @@ does not. Pass a buildProof (`makeProofBuilderFast({spawn})`) to run the
 proof on a worker pool.
 
 #### `serialSignTypedDataFast(pc, cfg, log, DEVICE, artifact, deployHeight, validityWindow, buildProof?)`
+
+*[serialSignTypedDataFast](https://github.com/kayagoban/succession-library-js/blob/master/src/mine.js)*
 The EIP-712 fast entry: same as `serialSignTypedData`, proof defaults to
 `proofBuilderFast`.
 
 #### `serialProof(artifact, leafIndex, {log}?)`
+
+*[serialProof](https://github.com/kayagoban/succession-library-js/blob/master/src/sign.js)*
 The default proof builder: the slice cache's path for the leaf at `leafIndex`
 (0-based). A lean artifact provides the on-demand leaf function; an older
 artifact type that stores the addresses maps its list up front. Returns
@@ -272,6 +330,8 @@ tree — because a leaf's sibling path spans the whole tree above the part
 level (the widen rule). Its cost grows with the width.
 
 #### `serialProofFast(artifact, leafIndex, {log}?)`
+
+*[serialProofFast](https://github.com/kayagoban/succession-library-js/blob/master/src/mine.js)*
 **The fast proof**: the same answer as `serialProof`, bit for bit, but when
 the artifact carries its `partRoots` it builds a thin slice — the upper path
 is read from the part roots, and only the leaf's own part is folded. Falls
@@ -279,11 +339,15 @@ back to `serialProof` when the artifact has no part roots. Cost is flat with
 width: one part (2,048 leaves).
 
 #### `proofBuilderFast(artifact, leafIndex, opts)`
+
+*[proofBuilderFast](https://github.com/kayagoban/succession-library-js/blob/master/src/sign.js)*
 The chooser used as the default `buildProof` of the fast signing entries:
 `serialProofFast` when `artifact.partRoots` is present, `serialProof`
 otherwise.
 
 #### `makeProofBuilder(pool)`
+
+*[makeProofBuilder](https://github.com/kayagoban/succession-library-js/blob/master/src/sign.js)*
 Turns a pool that produces proofs in parallel into a `buildProof` function for
 `serialSignPersonal` or `serialSignTypedData`. The pool takes one of two
 forms: `{proof: fn}`, a function that returns a proof (for example a call to
@@ -296,6 +360,8 @@ This is the **simple** proof builder's pool: `parallelProof` builds every
 part of the tree (the widen rule).
 
 #### `makeProofBuilderFast(pool)`
+
+*[makeProofBuilderFast](https://github.com/kayagoban/succession-library-js/blob/master/src/sign.js)*
 **The fast proof builder's pool**: same shape (`() → buildProof`), but it
 runs `parallelProofFast` — the artifact's `partRoots` feed the upper path,
 and the leaf's own part is folded k ways across workers (`pool.fineSplit`,
@@ -304,27 +370,37 @@ root. `pool = { spawn, workerUrl?, cap?, fineSplit?, partLeaves? }`. An
 artifact without part roots falls back to `parallelProof`.
 
 #### `serialDigestJS(height, message)`
+
+*[serialDigestJS](https://github.com/kayagoban/succession-library-js/blob/master/src/sign.js)*
 The digest a message key signs: `keccak256(abi.encode("SerialSigner", uint64
 height, bytes32 message))`. It must be byte-identical to the contract's
 `serialDigest`, so that the signature verifies on-chain.
 
 #### `windowOfJS(height, deployHeight, validityWindow)`
+
+*[windowOfJS](https://github.com/kayagoban/succession-library-js/blob/master/src/sign.js)*
 The window that a height falls in: `(height − deployHeight) / validityWindow`,
 as BigInt division. It truncates negative values toward zero, so the caller
 must check the lower bound itself.
 
 #### `ceilingCheck(provider, wallet, height)`
+
+*[ceilingCheck](https://github.com/kayagoban/succession-library-js/blob/master/src/sign.js)*
 Reads the live policy: `{ ok, height, current, maxAhead }` from
 `block.number` and the wallet's `maxHeightAhead()`. `ok` is
 `height ≤ current + maxAhead`. Whether to display a refusal is up to the
 caller.
 
 #### `CEILING_REFUSAL`
+
+*[CEILING_REFUSAL](https://github.com/kayagoban/succession-library-js/blob/master/src/sign.js)*
 The policy message, as a string.
 
 ### Proofs — the fold engine, `src/fold-coordinator.js` + `src/fold-range.js`
 
 #### `foldCoordinator(opts)`
+
+*[foldCoordinator](https://github.com/kayagoban/succession-library-js/blob/master/src/mine.js)*
 Folds a whole schedule in parallel. It spawns a capped pool of workers once,
 gives each one aligned parts of the width until the queue is dry, and folds
 the part roots in fixed order.
@@ -362,7 +438,7 @@ dominated the measured wall-clock at 2²¹ leaves (2,097,152) in the browser:
   after each completed part fixes it: measured over 64 parts at cap 16,
   **387 ms per part without the yield, 119 ms with it** (5.3k → 17.3k
   leaves/s). The coordinator now yields this way in both `foldCoordinator`
-  and `foldCoordinatorSMP`.
+  and [foldCoordinatorSMP](https://github.com/kayagoban/succession-library-js/blob/master/src/index.js).
 - **Set `cap` to the machine.** The default is 8. On a 16-thread laptop, 16
   workers was ~2× faster than 8 (2²¹: ~175 s at cap 16 in the plugin, ~236 s
   for the earlier capped build). Pass `cap: navigator.hardwareConcurrency`
@@ -379,11 +455,15 @@ saturated; pick the smallest that keeps every worker busy to the last ~5%
 of the run so the tail is short.
 
 #### `nodeWorkerSpawner(url)`
+
+*[nodeWorkerSpawner](https://github.com/kayagoban/succession-library-js/blob/master/src/index.js)*
 The Node version of the spawner, for `foldCoordinator` and `parallelProof`:
 it wraps a `worker_threads` Worker in the same handle interface. It is only
 for Node use; in the browser, pass your own spawner.
 
 #### `foldRange({ xpub, startIdx, endIdx, subSize?, targetLeafIndex?, onProgress? })`
+
+*[foldRange](https://github.com/kayagoban/succession-library-js/blob/master/src/fold-range.js)*
 Folds one part of the schedule, the leaf range `[startIdx, endIdx)` (a
 power-of-two block, aligned to its length). It derives the leaves locally and
 folds them into the part root. Returns `{startIdx, endIdx, partSize, leafCount,
@@ -391,6 +471,8 @@ root}`, plus `localPath` when `targetLeafIndex` is given. It does no RPC, no
 storage and no timers, so it runs unchanged inside a worker.
 
 #### `parallelProof(opts)`
+
+*[parallelProof](https://github.com/kayagoban/succession-library-js/blob/master/src/sign.js)*
 Produces the same proof as `serialProof`, but with the slice's parts built in
 parallel: same inputs (`xpub, width, leafIndex`), same output shape
 `{leafIndex, siblings}`. It builds the slice's parts in workers (see
@@ -404,6 +486,8 @@ the whole tree above the part level, so the slice must cover every part.
 This is the **simple** parallel proof — it folds every part of the tree.
 
 #### `parallelProofFast(opts)`
+
+*[parallelProofFast](https://github.com/kayagoban/succession-library-js/blob/master/src/mine.js)*
 **The fast parallel proof**: same output as `parallelProof`, bit for bit,
 but with `opts.partRoots` (the fast-proof artifact's part roots) the upper
 path is read, and only the leaf's own part is folded — split k ways across
@@ -415,6 +499,8 @@ sealed (`merkle_climb` lands on the stored root). Falls back to
 cap?, spawn?, workerUrl?, onProgress?, onStage? }`.
 
 #### `clampFineSplit(want, partSize)`
+
+*[clampFineSplit](https://github.com/kayagoban/succession-library-js/blob/master/src/sign.js)*
 Clamps a fine-split request to a legal geometry: a power of two dividing
 `partSize`, each sub-block at least 2 leaves. `clampFineSplit(8, 2048) === 8`,
 `clampFineSplit(3, 2048) === 2`, `clampFineSplit(4, 2) === 1`.
@@ -422,6 +508,8 @@ Clamps a fine-split request to a legal geometry: a power of two dividing
 ### Helpers — `src/helpers.js`
 
 #### `underfundCheck(provider, wallet, spentWei?)`
+
+*[underfundCheck](https://github.com/kayagoban/succession-library-js/blob/master/src/helpers.js)*
 Checks whether the wallet has enough to pay what it owes. It reads the
 wallet's `stipend()` and `signer()`, estimates the signer's gas, and returns
 `{balance, stipend, gasHeadroom, after, needed, underfunded, crown}`. *(The
@@ -432,6 +520,8 @@ read from the chain, and the function selects are computed from the
 signatures, never written out.
 
 #### `estimateGasLimit(provider, txish, log, fallback?)`
+
+*[estimateGasLimit](https://github.com/kayagoban/succession-library-js/blob/master/src/helpers.js)*
 Estimates a gas limit with 30% added, and returns `fallback` if the estimate
 fails.
 
@@ -465,6 +555,11 @@ returns its root.
 
 ## Two pipelines: the simple one and the fast one
 
+**Runnable examples live in [`examples/`](examples/):** `simple-pipeline.mjs`
+(genesis through the oracle, `serialSignPersonal`), `fast-pipeline.mjs` (the
+worker-pool genesis, the pooled fast proof, `serialSignPersonalFast`) and the
+`chunk-worker.mjs` the fast pipeline's worker pool uses.
+
 Every stage has a simple call and a fast call. They return the same values
 (bit for bit — the tests pin it); the fast call does the same work with the
 tree **not** re-folded: the artifact carries the mine's part roots, the proof
@@ -473,18 +568,25 @@ reads the upper path from them and folds only the leaf's own part.
 The convention is the `Fast` suffix: the plain name is the simple call, the
 same name + `Fast` is the fast one.
 
-| pair | simple | fast |
-|---|---|---|
-| genesis | `mineFromXpub` / `mineSchedule` | `mineXpubFast` |
-| artifact | `makeLeanArtifact` | `makeLeanArtifactFast` |
-| proof (in-thread) | `serialProof` | `serialProofFast` |
-| proof (pool) | `parallelProof` | `parallelProofFast` |
-| proof builder | `makeProofBuilder` | `makeProofBuilderFast` |
-| sign (personal) | `serialSignPersonal` | `serialSignPersonalFast` |
-| sign (typed data) | `serialSignTypedData` | `serialSignTypedDataFast` |
-| default proof chooser | — (`serialProof`) | `proofBuilderFast` |
+The stages, in one line each:
 
-With the signatures and the arguments:
+- **Genesis** — derive the schedule's addresses from the xpub and fold them
+  into the Merkle root. The simple path asks the chain's `computeRoot`
+  oracle; the fast path folds the parts in a worker pool and keeps each
+  part's root (`partRoots`) in the artifact.
+- **Artifact** — the lean record: `{ lane, stemXpub, width, root }` plus,
+  on the fast path, `partSize` and `partRoots`. ~1 KB simple; ~32 KB fast.
+- **Proof** — the siblings for one leaf: the simple path rebuilds the whole
+  slice; the fast path reads the upper siblings from `partRoots` and folds
+  only the leaf's own part.
+- **Proof builder** — wraps a worker pool as a `buildProof` callback so the
+  proof runs off the calling thread.
+- **Sign** — digest the message, sign it with the window's key, and
+  assemble the blob `{ height, serialKey, signature, leafIndex, width,
+  siblings }`.
+- **Default proof chooser** (`proofBuilderFast`) — the `buildProof` the
+  fast sign entries default to: the thin slice when the artifact has
+  `partRoots`, `serialProof` otherwise.
 
 | Stage | Simple | Fast |
 |---|---|---|
@@ -506,6 +608,12 @@ import {
 } from "succession-library-js";
 
 const xpub = xpubForLane(mnemonic);
+
+// `provider` is an ethers.js provider for the chain being mined — the simple
+// mine only uses it for eth_call (the contract's computeRoot oracle):
+//   const provider = new ethers.JsonRpcProvider("http://127.0.0.1:8546");
+// ORACLE_ADDRESS is the deployed SerialRootBuilder (or the SuccessionRegistry),
+// the contract that folds the leaf hashes.
 
 // 1. Genesis: the contract's computeRoot folds the schedule.
 const artifact = await mineFromXpub(provider, ORACLE_ADDRESS, xpub, { count: 1024 });
@@ -674,7 +782,7 @@ Map lookups, its leaf hash is one double-keccak, and the seal is a 21-hash
 climb against the artifact's root.
 
 The cache is **derived data, never authority**. The artifact's `root` is
-the authority; every path is verified against it (`merkle_verifySlicePath`),
+the authority; every path is verified against it ([merkle_verifySlicePath](https://github.com/kayagoban/succession-library-js/blob/master/src/sign.js)),
 and a stale or corrupt cache fails there loudly and never ships a bad path.
 Build the cache when you need it, and roll it forward as the windows
 advance.
@@ -739,8 +847,8 @@ The two entries a phone app should call are the **cached signs**:
 
 | lane | entry |
 |---|---|
-| personal (text message) | `serialSignPersonalCached` |
-| typed data (EIP-712) | `serialSignTypedDataCached` |
+| personal (text message) | [serialSignPersonalCached](https://github.com/kayagoban/succession-library-js/blob/master/src/sign.js) |
+| typed data (EIP-712) | [serialSignTypedDataCached](https://github.com/kayagoban/succession-library-js/blob/master/src/sign.js) |
 
 They are the fast entries with the proof read out of the slice cache when it
 covers the window (the path is array lookups + one climb to the root), and
@@ -757,7 +865,7 @@ const { blob, encoded } = await serialSignPersonalCached(
 ```
 
 The `slice` argument is optional: pass the cache you hold (a live slice or
-a deserialized one — `deserializeSlice`); omit it and the entry falls back
+a deserialized one — [deserializeSlice](https://github.com/kayagoban/succession-library-js/blob/master/src/sign.js)); omit it and the entry falls back
 to the fast proof. `makeCachedProof(slice)` is the same logic as a
 `buildProof` if you want to hand it to the generic entries yourself.
 
@@ -768,20 +876,24 @@ the 1-month bench). The cache pays that one-part fold once and then each
 sign is ~40 ms of lookup + ECDSA. On a phone, call the cached entries with
 a slice for the current part and roll it as the windows advance.
 
-### The API (exported from the barrel)
+### The cache API — the exported names
+
+All names below are re-exported from `src/index.js` (the "barrel": the single
+file that gathers every export, and the entry point of
+`import … from "succession-library-js"`).
 
 | call | what it does |
 |---|---|
-| `buildSliceForWindows({ artifact, fromWindow, toWindow })` | build the cache for a window range; live grids for the range's parts, roots-only stand-ins for the rest |
-| `rollSliceForWindows({ slice, artifact, fromWindow, toWindow, leafAt? })` | extend or shift the cache — shared live parts kept by reference, only new parts fold |
-| `sliceCoversWindow(slice, windowIndex)` | `true` when the window's leaf is in a live part (provable) |
-| `serializeSlice(slice)` | plain-JSON string for storage (chrome.storage / localStorage) |
-| `deserializeSlice(obj)` | revive a stored slice |
-| `merkle_pathInSlice(slice, leafIndex)` | the proof: `{ leafIndex, leafDataHash, siblings }` — no derivation, no folding |
-| `merkle_verifySlicePath(slice, leafIndex, root)` | the seal: climb the path, compare to the stored root; throws on mismatch |
-| **`serialSignPersonalCached(pc, cfg, log, DEVICE, artifact, deployHeight, validityWindow, slice?)`** | **critical for phone clients** — the personal-lane sign that reads the cache (falls back to the fast proof when the window isn't covered) |
-| **`serialSignTypedDataCached(pc, cfg, log, DEVICE, artifact, deployHeight, validityWindow, slice?)`** | **critical for phone clients** — the EIP-712-lane cached sign |
-| `makeCachedProof(slice)` | the cached proof as a `buildProof` (for the generic entries) |
+| [`buildSliceForWindows({ artifact, fromWindow, toWindow })`](https://github.com/kayagoban/succession-library-js/blob/master/src/merkle/cache.js) | build the cache for a window range; live grids for the range's parts, roots-only stand-ins for the rest |
+| [`rollSliceForWindows({ slice, artifact, fromWindow, toWindow, leafAt? })`](https://github.com/kayagoban/succession-library-js/blob/master/src/merkle/cache.js) | extend or shift the cache — shared live parts kept by reference, only new parts fold |
+| [`sliceCoversWindow(slice, windowIndex)`](https://github.com/kayagoban/succession-library-js/blob/master/src/merkle/cache.js) | `true` when the window's leaf is in a live part (provable) |
+| [`serializeSlice(slice)`](https://github.com/kayagoban/succession-library-js/blob/master/src/merkle/cache.js) | plain-JSON string for storage (chrome.storage / localStorage) |
+| [`deserializeSlice(obj)`](https://github.com/kayagoban/succession-library-js/blob/master/src/merkle/cache.js) | revive a stored slice |
+| [`merkle_pathInSlice(slice, leafIndex)`](https://github.com/kayagoban/succession-library-js/blob/master/src/merkle/slice.js) | the proof: `{ leafIndex, leafDataHash, siblings }` — no derivation, no folding |
+| [`merkle_verifySlicePath(slice, leafIndex, root)`](https://github.com/kayagoban/succession-library-js/blob/master/src/merkle/slice.js) | the seal: climb the path, compare to the stored root; throws on mismatch |
+| **[`serialSignPersonalCached(pc, cfg, log, DEVICE, artifact, deployHeight, validityWindow, slice?)`](https://github.com/kayagoban/succession-library-js/blob/master/src/sign.js)** | **critical for phone clients** — the personal-lane sign that reads the cache (falls back to the fast proof when the window isn't covered) |
+| **[`serialSignTypedDataCached(pc, cfg, log, DEVICE, artifact, deployHeight, validityWindow, slice?)`](https://github.com/kayagoban/succession-library-js/blob/master/src/sign.js)** | **critical for phone clients** — the EIP-712-lane cached sign |
+| [`makeCachedProof(slice)`](https://github.com/kayagoban/succession-library-js/blob/master/src/sign.js) | the cached proof as a `buildProof` (for the generic entries) |
 
 ### Laws (the tests pin them: `test/merkle_cache.test.js`)
 
