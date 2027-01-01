@@ -7,7 +7,7 @@ import { JsonRpcProvider, Mnemonic, HDNodeWallet, ethers } from "ethers";
 import {
   xpubForLane, mineFromXpub, makeLeanArtifact, serialSignPersonal,
   VALIDITY_WINDOW_BLOCKS, serialDigestJS,
-} from "../src/index.js";
+} from "../../src/index.js";
 
 const RPC = "http://127.0.0.1:8545";
 const ORACLE_ADDRESS = "0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0"; // the deployed registry

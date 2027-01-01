@@ -60,9 +60,15 @@ export {
 export { underfundCheck, estimateGasLimit } from "./helpers.js";
 
 export {
-  merkle_leafHash as merkleLeafHash, merkle_nodeHash as merkleNodeHash,
+  merkle_leafHash as merkleLeafHash, merkle_walletLeafHash as merkleWalletLeafHash,
+  merkle_nodeHash as merkleNodeHash,
   merkle_computeRoot as merkleRoot, merkle_proofAt as merkleProofAt, merkle_verify as merkleVerify,
 } from "./merkle/tree.js";
+
+export {
+  walletLaneRoot, walletStemXpub, walletFoldPart, walletFoldSMP, walletFirstKey, walletProofAt,
+  walletEntryAddress,
+} from "./merkle/wallettree.js";
 
 export {
   merkle_buildPart, merkle_buildSlice, merkle_pathInSlice, merkle_verifySlicePath, merkle_rollSlice, merkle_covers,
