@@ -15,14 +15,57 @@ The library contains the derivation of the key list, the fold (sequentially,
 or spread over worker threads), the compact artifact that stores a schedule,
 and the signing pipeline that produces the blob a verifier checks.
 
-`npm test` runs the vanilla test suite in `test/`: the merkle tree and the
-slice cache (`merkle.test.js`) and the signing path (`vanilla.test.js`).
+`npm test` runs the unit suite in `test/`: the merkle tree and the slice cache
+(`merkle_*.test.js`) and the signing path (`vanilla*.test.js`). The test that
+needs a localnet sits apart, in `test/integration/` — `npm run test:integration`
+runs it (a node on `127.0.0.1:8545` with the registry deployed).
+
+## Contents
+
+- [Install and test](#install-and-test)
+- [Credits and provenance](#credits-and-provenance)
+- [How the protocol works](#how-the-protocol-works)
+- [API](#api-66-names)
+  - [Which protocol — SerialSigner or SerialWallet](#which-protocol--serialsigner-or-serialwallet)
+  - [Configuration](#configuration--srcconfigjs)
+  - [Lanes — derivation](#lanes--derivation-srclanesjs)
+  - [Mining a schedule](#mining-a-schedule--srcminejs)
+  - [The lean artifact](#the-lean-artifact--srcartifactjs)
+  - [The serial signature](#the-serial-signature--srcsignjs)
+  - [Proofs — the fold engine](#proofs--the-fold-engine-srcfold-coordinatorjs--srcfold-rangejs)
+  - [Making the parallel genesis fast](#making-the-parallel-genesis-fast)
+  - [Helpers](#helpers--srchelpersjs)
+  - [The merkle tree](#the-merkle-tree--srcmerkletreejs-srcmerkleslicejs-srcmerklefoldjs)
+- [Two pipelines: the simple one and the fast one](#two-pipelines-the-simple-one-and-the-fast-one)
+  - [The simple pipeline](#the-simple-pipeline)
+  - [The fast pipeline](#the-fast-pipeline)
+  - [Wiring the worker pool](#wiring-the-worker-pool)
+  - [Measured](#measured-same-artifact-same-leaf-node-one-16-thread-host)
+  - [Why the fast path is fast](#why-the-fast-path-is-fast)
+  - [The cost of parallelism](#the-cost-of-parallelism)
+  - [Two requirements for the parallel path](#two-requirements-for-the-parallel-path)
+- [For phone app developers: the slice cache](#for-phone-app-developers-the-slice-cache)
+  - [What a cached slice is](#what-a-cached-slice-is)
+  - [Quick start](#quick-start)
+  - [Sizing, in windows](#sizing-in-windows)
+  - [Signing with the cache](#signing-with-the-cache--critical-for-phone-clients)
+  - [The cache API](#the-cache-api--the-exported-names)
+  - [Laws](#laws-the-tests-pin-them-testmerklecachetestjs)
+  - [Where it sits beside the fast pipeline](#where-it-sits-beside-the-fast-pipeline)
+- [Licence](#licence)
 
 ## Install and test
 
 ```bash
 npm install    # depends on ethers (^6) and @openzeppelin/merkle-tree
-npm test
+npm test       # the unit suite — no network needed
+```
+
+The integration test needs a localnet (a node on `127.0.0.1:8545` with the
+registry deployed):
+
+```bash
+npm run test:integration
 ```
 
 Install it directly from GitHub:
@@ -86,6 +129,65 @@ the `"SerialSigner"` identifier) and the leaf and branch hashes.
 
 Each entry gives the function's role and how it is used. The module name in
 each heading is the source file the entry lives in.
+
+### Which protocol — SerialSigner or SerialWallet
+
+There are two protocols the library serves, each a draft ERC: the
+**Block-Clock Signature Schedule** (the message-key half, implemented by
+`SerialSigner`) and the **Rotation-Mandated Wallet** (the spending half,
+implemented by `SerialWallet`). They are separate on purpose:
+**message-signing authority and spending authority are independent**.
+
+SerialSigner is the message half: the schedule (root, width, ceiling) and
+the verifier that checks a blob. SerialWallet is the money half: the signer
+key that spends, the stipend, the handover. A deployed `SuccessionWallet`
+is both, so one address answers to both sets of calls — but the library's
+calls divide by which protocol they belong to.
+
+**SerialSigner — the Block-Clock Signature Schedule.** Everything about the
+schedule: the key list, its Merkle tree, the windows, and the blob a
+verifier checks. These calls read nothing from SerialWallet.
+
+- Derivation: `MESSAGE_LANE_ROOT`, `xpubForLane`, `deriveScheduleAddresses*`,
+  `verifyParentNode`, `encodeXpub`, `makeFastNode`.
+- Mining and the artifact: `mineFromXpub`, `mineSchedule`, `mineXpubFast`,
+  `buildScheduleArtifact`, `makeLeanArtifact`, `makeLeanArtifactFast`,
+  `leanLeafAddress`, `leanLeafHashAt`, `parseArtifact`, `serializeArtifact`.
+- Signing: `serialSignPersonal*`, `serialSignTypedData*`, `serialDigestJS`,
+  `windowOfJS`, `windowStartJS`, `serialProof`, `serialProofFast`,
+  `CEILING_REFUSAL`, the proof builders and the fold engine.
+- The tree and the slice cache: `merkleLeafHash` (the schedule leaf),
+  `merkleNodeHash`, `merkleRoot`, `merkleProofAt`, `merkleVerify`, the
+  `merkle_build*`/`merkle_*Slice*` calls, `buildSliceForWindows`,
+  `rollSliceForWindows`, `sliceCoversWindow`.
+
+**SerialWallet — the Rotation-Mandated Wallet.** These are the calls that read SerialWallet's
+state (`signer()`, `stipend()`) or need the wallet's own root, and the leaf
+its `lock` verifies.
+
+- `underfundCheck(provider, wallet, spentWei?)` — reads `stipend()` and
+  `signer()` from the wallet and answers whether it can pay the next
+  handover.
+- `merkleWalletLeafHash(address, index)` — the wallet leaf (the position-bound
+  one `SerialWallet.lock` builds); pass it as the `leafHash` argument to
+  `merkleRoot` / `merkleProofAt` / `merkleVerify` to build a wallet tree.
+- `estimateGasLimit` — a helper, no contract side.
+- The wallet's own calls — `transact`, `lock`, `setStipend`, `scrape` — are
+  Solidity, not library. The library does not call them; it supplies the
+  leaf, the root and the proof that `lock` verifies.
+
+**Both.** Some calls read one view from each half because a deployed wallet
+is both contracts at one address:
+
+- `anchorArtifact(provider, walletAddress, lean)` — checks the artifact's
+  root against the wallet's live `serialRoot()` (a SerialSigner view).
+- `ceilingCheck(provider, wallet, height)` — reads `maxHeightAhead()` (a
+  SerialSigner view) and compares it with the block number. The signing
+  entries call it as their policy gate.
+
+**The two leaves.** Same fold, different leaf hash: the schedule leaf is the
+double keccak of the address; the wallet leaf is the single keccak of the
+address with the 4-byte position appended (see the merkle section below).
 
 ### Configuration — `src/config.js`
 
@@ -532,9 +634,33 @@ The schedule is a perfect binary Merkle tree in the OZ dialect: leaf
 `keccak256(concat(sorted(a, b)))`, root the single top hash of the fixed-order
 fold. A schedule's width is a power of two.
 
-Tree: `merkleLeafHash(address)`, `merkleNodeHash(a, b)`,
-`merkleRoot(leafAt, width)`, `merkleProofAt(leafAt, width, leafIndex)`,
-`merkleVerify(proof, root, address)`.
+Tree: `merkleLeafHash(address)`, `merkleWalletLeafHash(address, index)`,
+`merkleNodeHash(a, b)`, `merkleRoot(leafAt, width, leafHash?)`,
+`merkleProofAt(leafAt, width, leafIndex, leafHash?)`,
+`merkleVerify(proof, root, address, leafHash?, index?)`.
+
+The leaf hash is a parameter. The two callers use different leaves and the
+same fold:
+
+- the **schedule leaf** is the double keccak of the address (the default —
+  every call that predates the wallet keeps working unchanged);
+- the **wallet leaf** binds the position: `merkleWalletLeafHash(address, index)`
+  is `keccak256(concat(keccak256(abi.encode(address)), uint32(index)))` — a
+  single keccak of the address with the 4-byte index appended, the leaf
+  `SerialWallet.lock` builds. The index is in the leaf because the node hash
+  sorts its pair: without it a proof would only say "somewhere in the tree",
+  not "this position". The keys it commits to sit in a family lane,
+  `m/44'/60'/235711'/<blockOrigin>'/<index>`, where `<blockOrigin>` is the
+  block height the deployer read and `SerialWallet.blockOrigin` holds: two
+  wallets from one seed get different family segments, so the same leaf
+  index names different keys in each.
+
+Pass `merkleWalletLeafHash` as the `leafHash` argument to get the wallet
+tree — the same `merkleRoot`, `merkleProofAt` and `merkleVerify`, with
+positions bound.
+
+The schedule tree is unchanged: `merkleRoot((i) => addrOf(i + 1), 4)` is the
+same root it was before the leaf became a parameter.
 
 Slice cache: `merkle_buildPart({partIndex, partSize, leafAt, leafStart?})`,
 `merkle_buildSlice({from, to, partSize, leafAt, width, root})`,
